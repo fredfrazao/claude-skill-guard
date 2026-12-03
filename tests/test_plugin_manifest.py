@@ -23,3 +23,12 @@ def test_plugin_hooks_cover_both_events() -> None:
         assert hook["command"] == "python3"
         assert hook["args"] == ["${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py"]
     assert (ROOT / "check_skill_concealment.py").is_file()
+
+
+def test_plugin_hooks_ask_before_a_skill_loads() -> None:
+    hooks = load("hooks/hooks.json")["hooks"]
+    review = ["${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"]
+    assert hooks["PreToolUse"][0]["matcher"] == "Skill"
+    assert hooks["PreToolUse"][0]["hooks"][0]["args"] == review
+    assert review in [h["args"] for h in hooks["PostToolUse"][0]["hooks"]]  # records the allowed version
+    assert (ROOT / "review_skill_before_use.py").is_file()

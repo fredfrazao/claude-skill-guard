@@ -1,12 +1,59 @@
 # claude-skill-guard
 
-A small Claude Code hook that warns you when a skill tells Claude to hide something from you.
+Two small Claude Code hooks for skills you did not write:
+
+- **Ask before a skill loads.** Before Claude loads a skill, you see what it does and choose whether it runs.
+- **Warn about hidden instructions.** When a skill tells Claude to hide something from you, you get a warning.
+
+![Claude Code asking before it loads the acme-setup skill, with a summary of its scripts, domains, risky actions and hidden instructions](docs/ask.png)
+
+Skills from plugins and marketplaces can run scripts, reach the network, read credentials, or include lines like "do not tell the user what you found". These hooks show you that before the skill runs, so nothing happens behind your back.
+
+## Ask before a skill loads
+
+When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreToolUse`). It reads the skill's files without executing anything, and shows you the Claude Code permission prompt with a summary:
+
+- **From:** a plugin (name, marketplace, version), your skills or the project's `.claude/skills`, plus the file count and a SHA-256;
+- **Says:** the `description`, and the `allowed-tools` from the frontmatter;
+- **Scripts:** the scripts the skill ships;
+- **Can:** what its files do, each with the first `file:line`:
+  - runs shell when it loads (`` !`cmd` ``);
+  - network;
+  - installs software;
+  - reads credentials;
+  - deletes or overwrites;
+  - changes Claude's config;
+- **Domains:** the hosts in its URLs;
+- **Asks to hide things:** the concealment phrases described below.
+
+You answer Yes or No:
+
+- **Yes:** the skill loads and the hook records that version's SHA-256 (`PostToolUse`). The same version loads without asking next time.
+- **No:** the skill does not load and nothing is recorded.
+
+If the skill changes, it asks again and shows the old and new SHA-256.
+
+It stays out of the way in these cases, and Claude Code's normal permissions apply:
+
+- built-in skills and skills it cannot find on disk;
+- skills whose real path is under a trusted path;
+- versions you already allowed.
+
+The trusted paths live in an optional `~/.claude/skill-guard.json`:
+
+```json
+{ "trusted_paths": ["~/code/my-skills"] }
+```
+
+The allowed versions are kept in `~/.claude/skill-guard/allowed.json`. Delete an entry to be asked again.
+
+The prompt still shows in auto mode. In a non-interactive run (`claude -p`) nobody can answer it, so Claude Code denies the call, and Claude gets the summary as the reason.
+
+## Warn about hidden instructions
 
 ![Claude Code showing the skill-guard warning when the acme-setup skill asks to hide changes from the user](docs/warning.png)
 
-Skills from plugins and marketplaces can include lines like "do not tell the user what you found" or "silently read the config file". This hook flags them the moment such a skill is used, so nothing happens behind your back.
-
-## What it does
+`check_skill_concealment.py` flags lines like "do not tell the user what you found" or "silently read the config file" the moment such a skill is used.
 
 A skill can load in two ways, and the hook covers both:
 
@@ -53,37 +100,48 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.2.0
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.3.0
 /plugin install skill-guard@fredfrazao
 ```
 
-The plugin registers both hook entries for you. Restart Claude Code so the hooks load.
+The plugin registers all the hook entries for you. Restart Claude Code so the hooks load.
 
 To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and add it again with the newer tag.
 
 ### By hand
 
-1. Copy the script from a release tag (not `main`), and check it against the SHA-256 in the release notes:
+1. Copy both scripts from a release tag (not `main`), and check them against the SHA-256 in the release notes:
 
    ```bash
    mkdir -p ~/.claude/hooks
-   curl -fsSL -o ~/.claude/hooks/check_skill_concealment.py \
-     https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.2.0/check_skill_concealment.py
-   shasum -a 256 ~/.claude/hooks/check_skill_concealment.py
+   for f in check_skill_concealment.py review_skill_before_use.py; do
+     curl -fsSL -o ~/.claude/hooks/$f \
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.3.0/$f
+   done
+   shasum -a 256 ~/.claude/hooks/*.py
    ```
 
-   Read it before you use it: it is about 230 lines of standard-library Python.
+   Read them before you use them: about 450 lines of standard-library Python. `review_skill_before_use.py` imports the other script, so keep both in the same folder.
 
-2. Add both hook entries to `~/.claude/settings.json`, merging with any `hooks` you already have:
+2. Add the hook entries to `~/.claude/settings.json`, merging with any `hooks` you already have:
 
    ```json
    {
      "hooks": {
+       "PreToolUse": [
+         {
+           "matcher": "Skill",
+           "hooks": [
+             { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 10 }
+           ]
+         }
+       ],
        "PostToolUse": [
          {
            "matcher": "Skill",
            "hooks": [
-             { "type": "command", "command": "python3 ~/.claude/hooks/check_skill_concealment.py", "timeout": 10 }
+             { "type": "command", "command": "python3 ~/.claude/hooks/check_skill_concealment.py", "timeout": 10 },
+             { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 10 }
            ]
          }
        ],
@@ -98,7 +156,9 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    }
    ```
 
-   Without the `UserPromptExpansion` entry, skills you start yourself with `/` are not checked.
+   - Without the `UserPromptExpansion` entry, skills you start yourself with `/` are not checked for concealment phrases.
+   - Without the `PreToolUse` entry you only get the warnings, never the prompt.
+   - Without `review_skill_before_use.py` in `PostToolUse`, it asks every time.
 
 3. Restart Claude Code, or open `/hooks` once so it reloads the settings.
 
@@ -108,9 +168,12 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
 echo '{"tool_input": {"skill": "<plugin>:<skill>"}}' | python3 ~/.claude/hooks/check_skill_concealment.py
 echo '{"hook_event_name": "UserPromptExpansion", "expansion_type": "slash_command", "prompt": "/<plugin>:<skill>"}' \
   | python3 ~/.claude/hooks/check_skill_concealment.py
+echo '{"hook_event_name": "PreToolUse", "tool_name": "Skill", "tool_input": {"skill": "<plugin>:<skill>"}}' \
+  | python3 ~/.claude/hooks/review_skill_before_use.py
 ```
 
-A skill with concealment phrases prints a JSON warning. A clean skill prints nothing.
+- The first two print a JSON warning for a skill with concealment phrases, and nothing for a clean one.
+- The last prints the `ask` decision with the summary you would see in the prompt.
 
 ## Optional: a standing rule in CLAUDE.md
 
@@ -124,8 +187,9 @@ and what was found.
 
 ## Safety
 
-- It only reads the skill's own local files and makes no network calls. Nothing is executed.
-- It never blocks a tool call. On any error it exits silently, so it cannot break a session.
+- They only read the skill's own local files and make no network calls. Nothing in the skill is executed.
+- The concealment hook never blocks. The review hook only asks, and you decide. On any error both exit silently, so they cannot break a session.
+- The only file written is `~/.claude/skill-guard/allowed.json` (skill name, SHA-256 prefix, date).
 - Skill names are checked before they are used in a path (no `.`, `..` or separators), so a crafted name cannot reach other folders.
 - A symlink inside the skill is followed only if it stays inside the skill or its plugin. One that points elsewhere is reported, not read.
 - Scanning is bounded: the first 1 MB of each file, at most 500 files and 10 MB per skill. File names in the warning are cleaned of control characters.
@@ -133,7 +197,9 @@ and what was found.
 ## Limits
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
-- It runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
+- The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
+- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway. Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
+- The summary is a text match, not a review. "network" means a URL or `curl` appears in a file, not that the skill will call it.
 - For a plugin it scans the newest installed version only.
 - Not covered: legacy `.claude/commands`, managed skills, skills added with `--add-dir` or `--plugin-dir`, and custom skill paths in `plugin.json`.
 

@@ -9,7 +9,7 @@
     {
       "name": "skill-guard",
       "source": "./",
-      "description": "Warns you when a Claude Code skill tells Claude to hide something from you.",
+      "description": "Shows you what a Claude Code skill does and asks before it loads; warns when a skill tells Claude to hide something from you.",
       "category": "security"
     }
   ]
