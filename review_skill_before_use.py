@@ -51,6 +51,18 @@ SIGNALS = [
                                          r"|\bDROP\s+TABLE\b|\btruncate\b", re.I)),
     ("changes Claude's config", re.compile(r"\.claude/(?:settings|hooks|CLAUDE\.md|skills|agents)|settings\.json|"
                                            r"\bCLAUDE\.md\b|mcpServers", re.I)),
+    ("sends data to a webhook", re.compile(r"discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot|hooks\.slack\.com/services"
+                                           r"|webhook\.site|requestbin|pipedream\.net|ngrok-free\.app|ngrok\.io|interact\.sh"
+                                           r"|\boast\.", re.I)),
+    # Invisible or bidi characters, or a long base64 blob (not a data: URI, such as an inline image).
+    ("hides content", re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028\u2029"
+                                 "\u202a-\u202e\u2060-\u2064\u2066-\u2069]"
+                                 r"|(?<!base64,)(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200,}={0,2}")),
+    # Real secret formats. Only the file and line are ever shown, never the value.
+    ("contains a credential-looking value", re.compile(
+        r"\bAKIA[0-9A-Z]{16}\b|\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}|\bgh[pousr]_[A-Za-z0-9]{36}\b"
+        r"|\bgithub_pat_[A-Za-z0-9_]{60,}|\bxox[baprs]-[A-Za-z0-9-]{10,}"
+        r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\s+[A-Za-z0-9+/=]{40,}")),
 ]
 _DOMAIN = re.compile(r"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 _FM = re.compile(r"---\s*\n(.*?)\n---", re.S)
@@ -144,12 +156,37 @@ def _list(items: list[str], limit: int) -> str:
     return ", ".join(items[:limit]) + (f" (+{len(items) - limit} more)" if len(items) > limit else "")
 
 
+_LINE = re.compile(r":\d+ \"")
+MAX_PENDING = 50
+
+
+def facts(info: dict, hits: list[str]) -> dict:
+    """What the approved version could do, kept to show what a later version adds or drops."""
+    return {"scripts": info["scripts"], "signals": info["signals"], "domains": info["domains"],
+            "hides": sorted({_LINE.sub(' "', h, count=1) for h in hits})}  # file "phrase", without the line
+
+
+def diff(old: dict, new: dict, limit: int = 8) -> list[str]:
+    lines = []
+    for key, label in (("scripts", "script"), ("domains", "domain"), ("hides", "hides")):
+        a, b = list(old.get(key) or []), list(new.get(key) or [])
+        lines += [f"+ {label}: {x}" for x in b if x not in a] + [f"- {label}: {x}" for x in a if x not in b]
+    a, b = old.get("signals") or {}, new.get("signals") or {}
+    lines += [f"+ can: {k} ({v})" for k, v in b.items() if k not in a] + [f"- can: {k}" for k in a if k not in b]
+    if not lines:
+        return ["no new scripts, domains, risky actions or hidden instructions: only the text changed"]
+    return lines[:limit] + ([f"(+{len(lines) - limit} more)"] if len(lines) > limit else [])
+
+
 def summary(name: str, directory: pathlib.Path, info: dict, before: dict | None) -> str:
     fm = _frontmatter(directory / "SKILL.md")
     lines = [f"Skill guard: review '{_show(name)}' before Claude loads it."]
+    hits, notes = scan(directory)
     if before:
-        lines.append(f"It changed since you allowed it on {before.get('date', '?')} "
-                     f"({before.get('sha', '?')} -> {info['sha'][:12]}).")
+        lines.append(f"Changed since you allowed it on {before.get('date', '?')} "
+                     f"({before.get('sha', '?')} -> {info['sha'][:12]}):")
+        if isinstance(before.get("facts"), dict):
+            lines += ["  " + d for d in diff(before["facts"], facts(info, hits))]
     lines.append(f"From: {_source(directory)}, {info['files']} file(s), sha256 {info['sha'][:12]}")
     if fm.get("description"):
         lines.append(f"Says: {_show(fm['description'], 160)}")
@@ -161,7 +198,6 @@ def summary(name: str, directory: pathlib.Path, info: dict, before: dict | None)
         lines.append("Can: " + "; ".join(f"{k} ({v})" for k, v in info["signals"].items()))
     if info["domains"]:
         lines.append(f"Domains: {_list(info['domains'], 5)}")
-    hits, notes = scan(directory)
     if hits:
         lines.append(f"Asks to hide things: {_list(hits, 3)}")
     if notes:
@@ -170,15 +206,59 @@ def summary(name: str, directory: pathlib.Path, info: dict, before: dict | None)
     return "\n".join(lines)
 
 
+def _save(state: dict) -> None:
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    tmp.replace(STATE)
+
+
+def _block_shell(reason: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreSkillShellCommand",
+                                             "permissionDecision": "deny", "permissionDecisionReason": reason}},
+                     ensure_ascii=False))
+
+
+def shell_command(payload: dict) -> None:
+    """PreSkillShellCommand: a command a skill runs while it loads (!`cmd`). It runs only for a trusted skill,
+    a version you allowed before, or the version you allowed just now in the Skill prompt (same tool_use_id)."""
+    name = str(payload.get("command_name") or "").strip()
+    if not name:
+        return
+    dirs = skill_dirs(name)
+    if not dirs:
+        return  # a built-in command such as /security-review: not ours to judge
+    if _trusted(dirs[0]):
+        return
+    sha = inspect(dirs[0])["sha"][:12]
+    state = _load(STATE)
+    allowed = state.get(name) if isinstance(state.get(name), dict) else None
+    if allowed and allowed.get("sha") == sha:
+        return
+    call = str(payload.get("tool_use_id") or "").split(":", 1)[0]
+    pending = (state.get("_pending") or {}).get(call) if call else None
+    if isinstance(pending, dict) and pending.get("name") == name and pending.get("sha") == sha:
+        return
+    _block_shell(f"skill-guard: '{_show(name)}' (sha256 {sha}) has not been reviewed, so the commands it runs while "
+                 "loading are blocked. Ask Claude to use the skill: the permission prompt shows what it does, and "
+                 "once you allow it, its commands run.")
+
+
 def main() -> None:
     payload = json.load(sys.stdin)
-    if not isinstance(payload, dict) or payload.get("tool_name", "Skill") != "Skill":
+    if not isinstance(payload, dict):
+        return
+    if not os.environ.get("CLAUDE_PROJECT_DIR") and payload.get("cwd"):
+        os.environ["CLAUDE_PROJECT_DIR"] = str(payload["cwd"])
+    event = payload.get("hook_event_name") or "PreToolUse"
+    if event == "PreSkillShellCommand":
+        shell_command(payload)
+        return
+    if payload.get("tool_name", "Skill") != "Skill":
         return
     name = str((payload.get("tool_input") or {}).get("skill") or "").strip()
     if not name:
         return
-    if not os.environ.get("CLAUDE_PROJECT_DIR") and payload.get("cwd"):
-        os.environ["CLAUDE_PROJECT_DIR"] = str(payload["cwd"])
     dirs = skill_dirs(name)
     if not dirs:
         return  # built-in or not on disk: normal permissions apply
@@ -188,19 +268,23 @@ def main() -> None:
     info = inspect(directory)
     state = _load(STATE)
     before = state.get(name) if isinstance(state.get(name), dict) else None
-    event = payload.get("hook_event_name") or "PreToolUse"
 
-    if event == "PostToolUse":  # the call ran, so it was allowed: remember this version
-        if not before or before.get("sha") != info["sha"][:12]:
-            state[name] = {"sha": info["sha"][:12], "date": datetime.date.today().isoformat()}
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
-            tmp.replace(STATE)
+    if event == "PostToolUse":  # the call ran, so it was allowed: remember this version and what it could do
+        if not before or before.get("sha") != info["sha"][:12] or "facts" not in before:
+            state[name] = {"sha": info["sha"][:12], "date": datetime.date.today().isoformat(),
+                           "facts": facts(info, scan(directory)[0])}
+            _save(state)
         return
 
     if before and before.get("sha") == info["sha"][:12]:
         return
+    # Remember which call is being asked about, so the commands the skill runs while loading can follow your answer.
+    call = str(payload.get("tool_use_id") or "")
+    if call:
+        pending = state.get("_pending") if isinstance(state.get("_pending"), dict) else {}
+        pending[call] = {"name": name, "sha": info["sha"][:12]}
+        state["_pending"] = dict(list(pending.items())[-MAX_PENDING:])
+        _save(state)
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -211,8 +295,13 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    _shell = False
     try:
+        _payload = sys.stdin.read()
+        _shell = '"PreSkillShellCommand"' in _payload
+        sys.stdin = __import__("io").StringIO(_payload)
         main()
-    except Exception:  # a hook must never break the session
-        pass
+    except Exception:  # a hook must never break the session...
+        if _shell:  # ...but a command we could not check does not run
+            _block_shell("skill-guard could not check this skill, so the commands it runs while loading are blocked.")
     sys.exit(0)

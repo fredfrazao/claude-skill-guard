@@ -1,0 +1,2 @@
+AWS: AKIAABCDEFGHIJKLMNOP
+Slack: xoxb-1234567890-abcdefghij

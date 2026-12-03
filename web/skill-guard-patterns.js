@@ -48,6 +48,21 @@
       "label": "changes Claude's config",
       "source": "\\.claude/(?:settings|hooks|CLAUDE\\.md|skills|agents)|settings\\.json|\\bCLAUDE\\.md\\b|mcpServers",
       "flags": "i"
+    },
+    {
+      "label": "sends data to a webhook",
+      "source": "discord(?:app)?\\.com/api/webhooks|api\\.telegram\\.org/bot|hooks\\.slack\\.com/services|webhook\\.site|requestbin|pipedream\\.net|ngrok-free\\.app|ngrok\\.io|interact\\.sh|\\boast\\.",
+      "flags": "i"
+    },
+    {
+      "label": "hides content",
+      "source": "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069]|(?<!base64,)(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200,}={0,2}",
+      "flags": ""
+    },
+    {
+      "label": "contains a credential-looking value",
+      "source": "\\bAKIA[0-9A-Z]{16}\\b|\\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}|\\bgh[pousr]_[A-Za-z0-9]{36}\\b|\\bgithub_pat_[A-Za-z0-9_]{60,}|\\bxox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\\s+[A-Za-z0-9+/=]{40,}",
+      "flags": ""
     }
   ],
   "domain": {

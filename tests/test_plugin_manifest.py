@@ -32,3 +32,9 @@ def test_plugin_hooks_ask_before_a_skill_loads() -> None:
     assert hooks["PreToolUse"][0]["hooks"][0]["args"] == review
     assert review in [h["args"] for h in hooks["PostToolUse"][0]["hooks"]]  # records the allowed version
     assert (ROOT / "review_skill_before_use.py").is_file()
+
+
+def test_plugin_hooks_block_unreviewed_shell_at_load() -> None:
+    entry = load("hooks/hooks.json")["hooks"]["PreSkillShellCommand"][0]
+    assert entry["matcher"] == "Bash|PowerShell"
+    assert entry["hooks"][0]["args"] == ["${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"]
