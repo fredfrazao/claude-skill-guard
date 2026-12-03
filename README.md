@@ -21,6 +21,7 @@ When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreT
 - **Scripts:** the scripts the skill ships;
 - **Can:** what its files do, each with the first `file:line`:
   - runs shell when it loads (`` !`cmd` ``);
+  - runs its own hooks: a `hooks:` key in the frontmatter, whose commands Claude Code runs on events such as `Stop` for as long as the skill is active;
   - network;
   - installs software;
   - reads credentials;
@@ -136,7 +137,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.4.0
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.5.0
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -152,7 +153,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.4.0/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.5.0/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -244,7 +245,7 @@ and what was found.
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
 - The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
-- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway. Its load commands still need a version you allowed. Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
+- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway. Its load commands still need a version you allowed, but the hooks in its frontmatter are not checked. Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
 - The summary is a text match, not a review. "network" means a URL or `curl` appears in a file, not that the skill will call it.
 - For a plugin it scans the newest installed version only.
 - Not covered: legacy `.claude/commands`, managed skills, skills added with `--add-dir` or `--plugin-dir`, and custom skill paths in `plugin.json`.

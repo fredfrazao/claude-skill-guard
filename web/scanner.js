@@ -139,7 +139,9 @@
       SIGNALS.forEach(function (s) {
         if (seen.has(s.label)) return;
         var m = s.re.exec(text);
-        if (m) { seen.add(s.label); signals.push([s.label, show(f.path, 40) + ":" + lineAt(text, m.index)]); }
+        // Like Python's m.start(1) when the pattern has a group, which always ends the match.
+        var at = m && m.length > 1 && m[1] != null ? m.index + m[0].length - m[1].length : m && m.index;
+        if (m) { seen.add(s.label); signals.push([s.label, show(f.path, 40) + ":" + lineAt(text, at)]); }
       });
       DOMAIN.lastIndex = 0;
       var d;

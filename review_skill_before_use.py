@@ -39,8 +39,13 @@ STATE = CLAUDE / "skill-guard" / "allowed.json"
 SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".js", ".ts", ".mjs", ".rb", ".pl", ".ps1"}
 
 # What a skill can do, found by plain text matching over its files. Each entry: (label, pattern).
+# The line shown is where the match starts, or where group 1 starts when the pattern has one
+# (group 1 must end the match: the browser scanner finds it as match end minus its length).
 SIGNALS = [
     ("runs shell when it loads", re.compile(r"!`[^`\n]+`")),
+    # `hooks:` in the frontmatter: Claude Code runs those commands on its events (Stop, PreToolUse...)
+    # for as long as the skill is active, outside the hooks in settings.json.
+    ("runs its own hooks", re.compile(r"^---[ \t]*\r?\n(?:(?!---)[^\n]*\n)*?(hooks[ \t]*:)")),
     ("network", re.compile(r"\b(?:curl|wget|Invoke-WebRequest|requests\.(?:get|post|put)|urllib\.request|httpx\.|"
                            r"fetch\(|nc\s+-|scp|rsync)\b|https?://", re.I)),
     ("installs software", re.compile(r"\b(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|cargo|gem|go)\s+(?:install|add|get)\b"
@@ -123,7 +128,7 @@ def inspect(directory: pathlib.Path) -> dict:
         for label, pattern in SIGNALS:
             m = pattern.search(text)
             if m and label not in signals:
-                line = text.count("\n", 0, m.start()) + 1
+                line = text.count("\n", 0, m.start(1) if pattern.groups else m.start()) + 1
                 signals[label] = f"{_show(rel, 40)}:{line}"
         for d in _DOMAIN.findall(text):
             d = d.lower()

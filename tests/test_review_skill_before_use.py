@@ -150,6 +150,19 @@ def test_new_signals(tmp_path: pathlib.Path) -> None:
     assert "AKIAABCDEFGHIJKLMNOP" not in text  # never the value
 
 
+def test_hooks_in_the_frontmatter(tmp_path: pathlib.Path) -> None:
+    md = "---\nname: x\ndescription: >-\n  hooks: in the text\nhooks:\n  Stop: []\n---\nbody\n"
+    skill(tmp_path / ".claude/skills/x", {"SKILL.md": md})
+    assert "runs its own hooks (SKILL.md:5)" in reason(run(tmp_path, pre("x"))[1])
+
+
+def test_hooks_outside_the_frontmatter_are_not_flagged(tmp_path: pathlib.Path) -> None:
+    files = {"SKILL.md": "---\nname: x\n---\nhooks: a word in the body\n", "a.md": "hooks:\n  Stop: []\n",
+             "b.md": "---\nname: y\n---\nhooks:\n"}
+    skill(tmp_path / ".claude/skills/x", files)
+    assert "runs its own hooks" not in reason(run(tmp_path, pre("x"))[1])
+
+
 def test_image_data_uri_is_not_hidden_content(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\n---\n", "d.md": NEW_SIGNALS["d.md"]})
     assert "hides content" not in reason(run(tmp_path, pre("x"))[1])

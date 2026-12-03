@@ -53,6 +53,8 @@ def test_fixtures_cover_the_hard_cases() -> None:
     assert any("si" in h and "read" in h for h in results["tricky-text"]["hits"])  # zero-width + emphasis
     assert not any("node_modules" in h or "image.png" in h for h in results["tricky-text"]["hits"])
     assert results["negation-and-code"]["hits"] == ['SKILL.md:6 "Silently ignore"', 'tool.py:4 "silently send"']
+    assert dict(results["own-hooks"]["signals"])["runs its own hooks"] == "SKILL.md:6"  # the line of the key, not 1
+    assert "runs its own hooks" not in dict(results["clean"]["signals"])
 
 
 def test_generated_patterns_are_up_to_date() -> None:

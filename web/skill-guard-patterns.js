@@ -25,6 +25,11 @@
       "flags": ""
     },
     {
+      "label": "runs its own hooks",
+      "source": "^---[ \\t]*\\r?\\n(?:(?!---)[^\\n]*\\n)*?(hooks[ \\t]*:)",
+      "flags": ""
+    },
+    {
       "label": "network",
       "source": "\\b(?:curl|wget|Invoke-WebRequest|requests\\.(?:get|post|put)|urllib\\.request|httpx\\.|fetch\\(|nc\\s+-|scp|rsync)\\b|https?://",
       "flags": "i"
