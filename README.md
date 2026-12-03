@@ -5,6 +5,8 @@ Two small Claude Code hooks for skills you did not write:
 - **Ask before a skill loads.** Before Claude loads a skill, you see what it does and choose whether it runs.
 - **Warn about hidden instructions.** When a skill tells Claude to hide something from you, you get a warning.
 
+Site: [skillguard.fredfrazao.com](https://skillguard.fredfrazao.com)
+
 ![Claude Code asking before it loads the acme-setup skill, with a summary of its scripts, domains, risky actions and hidden instructions](docs/ask.png)
 
 Skills from plugins and marketplaces can run scripts, reach the network, read credentials, or include lines like "do not tell the user what you found". These hooks show you that before the skill runs, so nothing happens behind your back.
