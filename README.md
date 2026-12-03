@@ -5,7 +5,7 @@ Two small Claude Code hooks for skills you did not write:
 - **Ask before a skill loads.** Before Claude loads a skill, you see what it does and choose whether it runs.
 - **Warn about hidden instructions.** When a skill tells Claude to hide something from you, you get a warning.
 
-Site: [skillguard.fredfrazao.com](https://skillguard.fredfrazao.com)
+Site: [skillguard.fredfrazao.com](https://skillguard.fredfrazao.com). You can [try it on a skill in your browser](https://skillguard.fredfrazao.com/#try) before you install it.
 
 ![Claude Code asking before it loads the acme-setup skill, with a summary of its scripts, domains, risky actions and hidden instructions](docs/ask.png)
 
@@ -102,7 +102,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.3.0
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.3.1
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -118,7 +118,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.3.0/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.3.1/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -211,6 +211,11 @@ and what was found.
 python3 -m pip install pytest
 python3 -m pytest -q
 ```
+
+The site's browser scanner (`web/scanner.js`) runs the same checks as the two hooks. Its patterns are generated from the Python scripts, which stay the source of truth:
+
+- After changing a pattern, run `python3 tools/export_patterns.py`. A test fails while `web/skill-guard-patterns.js` is out of date.
+- `tests/test_web_parity.py` runs the Python hooks and the scanner (through Node) on the skills in `tests/fixtures/skills/` and fails on any difference, including the SHA-256. It needs Node; it is skipped locally without it, and fails in CI.
 
 ## Licence
 
