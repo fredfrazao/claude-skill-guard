@@ -3,7 +3,7 @@
 // Patterns come from skill-guard-patterns.js (generated from the Python scripts); tests/test_web_parity.py
 // checks that this file and the Python scripts give the same result on the same skill.
 //
-// API: SkillGuardScanner.analyze(files) -> Promise<result>
+// API: SkillGuardScanner.analyze(files) -> Promise<result>; SkillGuardScanner.accepts(path) -> bool (worth reading?)
 //   files:  [{ path: "scripts/install.sh", bytes: Uint8Array }]   paths relative to the skill folder, "/" separators
 //   result: { sha, files, scripts, signals: [[label, "file:line"]], domains, hits, notes, description, allowedTools }
 (function (root, factory) {
@@ -51,12 +51,14 @@
   }
 
   // The skill's text files, as _files() yields them: skip dirs pruned, text suffixes only.
+  function accepts(path) {
+    var parts = path.split("/");
+    for (var i = 0; i < parts.length - 1; i++) if (SKIP.has(parts[i])) return false;
+    return !SKIP.has(parts[parts.length - 1]) && TEXT.has(suffix(path));
+  }
+
   function textFiles(files) {
-    return files.filter(function (f) {
-      var parts = f.path.split("/");
-      for (var i = 0; i < parts.length - 1; i++) if (SKIP.has(parts[i])) return false;
-      return !SKIP.has(parts[parts.length - 1]) && TEXT.has(suffix(f.path));
-    });
+    return files.filter(function (f) { return accepts(f.path); });
   }
 
   // _files() order: depth-first with a stack; each folder's entries sorted, files yielded as they come.
@@ -165,5 +167,5 @@
     };
   }
 
-  return { analyze: analyze, limits: { maxFileBytes: P.maxFileBytes, maxFiles: P.maxFiles } };
+  return { analyze: analyze, accepts: accepts, limits: { maxFileBytes: P.maxFileBytes, maxFiles: P.maxFiles } };
 });
