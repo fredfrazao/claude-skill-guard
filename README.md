@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/github/license/fredfrazao/claude-skill-guard)](LICENSE)
 [![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](#install)
 [![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)](#install)
-[![claude code 2.1.332+](https://img.shields.io/badge/claude%20code-2.1.332%2B-d97757)](#install)
+[![claude code 2.1.332+ for all checks](https://img.shields.io/badge/claude%20code-2.1.332%2B%20for%20all%20checks-d97757)](#install)
 
 Small Claude Code hooks for skills you did not write:
 
@@ -136,7 +136,9 @@ Phrases split over two lines, wrapped in markdown emphasis or broken by invisibl
 
 ## Install
 
-Requirements: Claude Code 2.1.332 or newer and Python 3.10 or newer. Nothing else. Older versions ignore the check on load commands (see [Block commands at load](#block-commands-at-load)).
+Requirements: Claude Code and Python 3.10 or newer. Nothing else.
+
+The check on load commands needs Claude Code 2.1.332 or newer; older versions ignore it (see [Block commands at load](#block-commands-at-load)).
 
 Pick one of the two ways below, not both, or every warning shows up twice.
 
