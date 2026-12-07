@@ -37,7 +37,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _frontmatter_name, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _frontmatter_name, _inside, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -217,12 +217,18 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
 
 
 def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
-    """allowed-tools a plugin's manifest sets for a command, which Claude Code applies over the file's own."""
+    """allowed-tools a plugin's manifest sets for a command, which Claude Code applies over the file's own:
+    found by the manifest key, or by the frontmatter name of the file the entry points to."""
     skill = name.lstrip("/").rpartition(":")[2]
     for t in targets:
         commands = _manifest(t).get("commands") if _is_plugin(t) else None
-        entry = commands.get(skill) if isinstance(commands, dict) else None
-        if isinstance(entry, dict):
+        for key, entry in (commands.items() if isinstance(commands, dict) else []):
+            if not isinstance(entry, dict):
+                continue
+            source = entry.get("source")
+            own = _frontmatter_name(t / source) if isinstance(source, str) and _inside(t / source, t) else None
+            if key != skill and (own is None or skill not in (own, own.rpartition(":")[2])):
+                continue
             tools = entry.get("allowedTools", entry.get("allowed-tools"))
             if tools:
                 return ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)
@@ -429,15 +435,19 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         lines.append("This covers the whole plugin: its manifest can give this name to any file in it."
                      + ("" if described else " The skill's own file was not found."))
     if len(targets) > 1:
+        lines.append(f"Allowing this also lets each of these {len(targets)} run its load commands.")
         lines.append(f"Also answers to this name: {_list([_source(t) for t in targets[1:]], 3)} (all reviewed here)")
     if fm.get("description"):
         lines.append(f"Says: {_show(fm['description'], 160)}")
     override = _manifest_tools(targets, name)
+    own_tools = _show(fm["allowed-tools"], 100) if fm.get("allowed-tools") else ""
     if override:
-        lines.append(f"allowed-tools (set in plugin.json): {_show(override, 100)}")
+        lines.append(f"allowed-tools (set in plugin.json): {_show(override, 100)}"
+                     + (f"; the file itself says: {own_tools}" if own_tools else ""))
+    elif not described:
+        lines.append("allowed-tools: unknown (the skill's own file was not found)")
     else:
-        lines.append(f"allowed-tools: {_show(fm['allowed-tools'], 100)}" if fm.get("allowed-tools")
-                     else "allowed-tools: not set (asks per tool as usual)")
+        lines.append(f"allowed-tools: {own_tools}" if own_tools else "allowed-tools: not set (asks per tool as usual)")
     if info["scripts"]:
         lines.append(f"Scripts: {_list(info['scripts'], 5)}")
     if info["signals"]:
@@ -539,7 +549,7 @@ def shell_command(payload: dict) -> None:
     def covers(v) -> bool:
         if not isinstance(v, dict):
             return False
-        parts = v.get("parts") if isinstance(v.get("parts"), list) else []
+        parts = [x for x in v.get("parts", []) if isinstance(x, str)] if isinstance(v.get("parts"), list) else []
         return v.get("sha") == info["sha"] or (info["complete"] and set(info["parts"]) <= set(parts))
     if info["complete"] and any(covers(v) for k, v in state.items() if k != PENDING):
         return

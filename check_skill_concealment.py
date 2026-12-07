@@ -116,8 +116,11 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
     is not plain enough to be sure. Only plain `key: value` lines at the left edge, with their values indented
     below them, are read; anything else (flow syntax, anchors, tags, quoted keys, escapes, odd line breaks,
     an indented first key, a name over several lines) may hide a name, so it may be any name."""
-    if not skill_md.is_file():  # never open a pipe or a device
-        return None
+    try:
+        if not skill_md.is_file():  # never open a pipe or a device
+            return None
+    except OSError:
+        return ANY_NAME
     try:
         with skill_md.open("rb") as fh:
             head = decode(fh.read(65536))
@@ -174,13 +177,20 @@ def _name_in(head: str) -> str | None:
 
 
 def _is_fallback(skill_md: pathlib.Path) -> bool:
-    """`fallback: true`: Claude Code drops the skill when a plugin skill has the same name."""
+    """`fallback:` set: Claude Code drops the skill when a plugin skill has its name. Claude Code takes true, 1,
+    yes and on in any case; anything but a plain false is counted here, so the plugin is reviewed too."""
     try:
         with skill_md.open("rb") as fh:
             m = _FM_BLOCK.match(decode(fh.read(65536)))
     except OSError:
         return False
-    return bool(m and re.search(r"^fallback[ \t]*:[ \t]*['\"]?true\b", m.group(1), re.M | re.I))
+    if not m:
+        return False
+    k = re.search(r"^[\"']?fallback[\"']?[ \t]*:(.*)$", m.group(1), re.M)
+    if not k:
+        return False
+    value = k.group(1).strip().strip("'\"").strip().lower()
+    return value not in ("false", "0", "no", "off", "null", "~") or "\n " in m.group(1)[k.end():k.end() + 2]
 
 
 def _valid(part: str) -> bool:
@@ -241,7 +251,11 @@ def _manifest(root: pathlib.Path) -> dict:
     if root not in _manifests:
         path = root / ".claude-plugin" / "plugin.json"
         data = {}
-        if path.is_file():
+        try:
+            present = path.is_file()
+        except OSError:
+            present = True  # cannot tell: treat it as one that cannot be read
+        if present:
             try:
                 with path.open("rb") as fh:
                     raw = fh.read(10_000_001)
@@ -315,7 +329,8 @@ def _plugin_roots(plugin: str) -> list[pathlib.Path]:
 
 
 def _sanitized(name: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]", "-", name)
+    """Claude Code's /[^a-zA-Z0-9_-]/g cleaning, which works on UTF-16 units: an emoji becomes two dashes."""
+    return "".join(c if re.match(r"[a-zA-Z0-9_-]", c) else "--" if ord(c) > 0xFFFF else "-" for c in name)
 
 
 def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
@@ -338,6 +353,8 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
         return True
     stack = [_manifest(root)]
     while stack:  # keys, and commands written inside the manifest
+        if out_of_time():
+            return True
         item = stack.pop()
         if isinstance(item, dict):
             if any(isinstance(k, str) and answers(k) for k in item):
@@ -407,22 +424,26 @@ def _skills_in(base: pathlib.Path, skill: str, names: tuple[str, ...] = ()) -> l
             continue
         own = _frontmatter_name(md)
         if own in wanted:
-            found.append((folder, "alias"))
+            found.append((folder, "any" if _is_fallback(md) else "alias"))
         elif own == ANY_NAME:
             found.append((folder, "any"))
     return found
 
 
 def _commands_in(base: pathlib.Path, skill: str, sub: tuple[str, ...] = ()) -> list[tuple[pathlib.Path, str]]:
-    """User and project commands: commands/<sub>/<skill>.md, and a folder commands/<sub>/<skill>/ with a
-    SKILL.md. Their frontmatter name does not rename them. A command never ends the search: a skill of that
-    name wins over it."""
+    """User and project commands: commands/<sub>/<skill>.md, a folder commands/<sub>/<skill>/ with a SKILL.md,
+    and a SKILL.md at the top of the commands folder (named after that folder). Their frontmatter name does
+    not rename them. A command never ends the search: a skill of that name wins over it, and one marked
+    `fallback` gives its name up to a plugin skill."""
     here = base.joinpath(*sub)
     found = []
-    if (here / f"{skill}.md").is_file():
-        found.append((here / f"{skill}.md", "alias"))
-    if _skill_md(here / skill):
-        found.append((here / skill, "alias"))
+    for path, md in [(here / f"{skill}.md", here / f"{skill}.md"), (here / skill, _skill_md(here / skill)),
+                     (base, _skill_md(base) if not sub and skill == base.name else None)]:
+        try:
+            if md and md.is_file():
+                found.append((path, "any" if _is_fallback(md) else "alias"))
+        except OSError:
+            pass
     return found
 
 

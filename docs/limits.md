@@ -28,10 +28,11 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 - For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache.
 - A plugin skill or command is reviewed with its whole plugin, `plugin.json` included. Its manifest and marketplace entry can give a name to any file in it, so a smaller review could show the wrong file.
 - A change anywhere in a plugin therefore asks again for each of its skills.
-- A command in `.claude/commands` keeps its file name: its frontmatter name does not rename it. A skill with `fallback: true` gives its name up to a plugin skill.
+- A command in `.claude/commands` keeps its file name: its frontmatter name does not rename it. A skill or command with `fallback` set (`true`, `yes`, `on`, `1`) gives its name up to a plugin skill, so the plugin is reviewed with it.
 - A short name reaches a plugin when a frontmatter name, a file or folder name, a key in its manifest or a command written inside the manifest could give it that name.
 - A plugin whose manifest cannot be read may be called anything, so it joins every plugin review.
-- Allowing one skill of a plugin lets the load commands of all its skills run, as long as nothing in the plugin changes.
+- Allowing one skill of a plugin lets the load commands of all its skills run, as long as nothing in the plugin changes. When one prompt covers several places, the prompt says how many places that covers.
+- When one of those places could not be read in full, the load commands wait until each place is allowed on its own.
 - In a plugin with more than 500 text files, the skill's own files may be among those not checked. The prompt then says so, and asks each time.
 - A marketplace entry can set a command's allowed tools from outside the plugin folder. The prompt shows only what `plugin.json` sets.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
@@ -53,7 +54,7 @@ The summary is a text match, not a review:
 
 ## Other cases
 
-- A skill with `disable-model-invocation: true` cannot go through the prompt, so its load commands only run from a trusted path.
+- A skill with `disable-model-invocation: true` cannot go through the prompt. Its load commands run only from a trusted path, or once another skill of its plugin was allowed.
 - A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
 - Opening a skill folder in Finder can add a `.DS_Store` file, which changes the SHA-256 too.
 - With `onFailure: "block"`, a missing `python3` blocks the Skill tool and every load command until it is fixed.

@@ -771,3 +771,49 @@ def test_the_description_comes_from_the_skill_that_loads(tmp_path: pathlib.Path)
                  "skills/zz/SKILL.md": "---\nname: build\ndescription: the real one\nallowed-tools: Bash\n---\nok\n"})
     text = reason(run(tmp_path, pre("pp:build"))[1])
     assert "Says: the real one" in text and "allowed-tools: Bash" in text
+
+
+def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
+    for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):
+        home = tmp_path / f"h{i}"
+        (home / ".claude/plugins").mkdir(parents=True)
+        (home / ".claude/plugins/cache").symlink_to(tmp_path / ".claude/plugins/cache")
+        skill(home / ".claude/skills/x", {"SKILL.md": f"---\nname: x\nfallback: {value}\n---\nok\n"})
+        assert len(run_dirs(home, home, "x")) == 2, value
+    project = tmp_path / "work"
+    (project / ".git").mkdir(parents=True)
+    skill(project, {".claude/commands/x.md": "---\nfallback: true\n---\nok\n"})
+    assert len(run_dirs(tmp_path, project, "x")) == 2
+
+
+def test_a_skill_md_at_the_top_of_commands_is_the_command_commands(tmp_path: pathlib.Path) -> None:
+    project = tmp_path / "work"
+    (project / ".git").mkdir(parents=True)
+    skill(project, {".claude/commands/SKILL.md": "Now: !`date`\n"})
+    assert run_dirs(tmp_path, project, "commands") == [project / ".claude/commands"]
+
+
+def test_allowed_tools_are_unknown_when_the_file_is_not_found_and_shown_from_the_manifest(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps(
+        {"name": "p", "commands": {"a": {"source": "./cmds/x.md", "allowedTools": ["Bash(*)"]}}}),
+        "cmds/x.md": "---\nname: nice\nallowed-tools: Read\n---\nok\n"})
+    assert "allowed-tools: unknown" in reason(run(tmp_path, pre("p:missing", "toolu_1"))[1])
+    for name in ("p:a", "p:nice", "nice"):
+        assert "allowed-tools (set in plugin.json): Bash(*)" in reason(run(tmp_path, pre(name, "toolu_" + name))[1]), name
+
+
+def test_a_corrupt_parts_entry_does_not_block_load_commands(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    allow(tmp_path, "setup")
+    state = tmp_path / ".claude/skill-guard/allowed.json"
+    data = json.loads(state.read_text())
+    data["junk"] = {"sha": "x", "parts": [[1], {"a": 2}]}
+    state.write_text(json.dumps(data))
+    assert not blocked(run(tmp_path, shell("setup", call="toolu_other"))[1])
+
+
+def test_emoji_names_are_cleaned_like_claude_code(tmp_path: pathlib.Path) -> None:
+    import check_skill_concealment as c
+    assert c._sanitized("my \U0001F600 skill") == "my----skill"
