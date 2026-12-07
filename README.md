@@ -5,6 +5,7 @@
 [![license](https://img.shields.io/github/license/fredfrazao/claude-skill-guard)](LICENSE)
 [![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](#install)
 [![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)](#install)
+[![claude code plugin: skill-guard@fredfrazao](https://img.shields.io/badge/claude%20code%20plugin-skill--guard%40fredfrazao-d97757)](#install)
 [![claude code 2.1.332+ for all checks](https://img.shields.io/badge/claude%20code-2.1.332%2B%20for%20all%20checks-d97757)](#install)
 
 Small Claude Code hooks for skills you did not write:
