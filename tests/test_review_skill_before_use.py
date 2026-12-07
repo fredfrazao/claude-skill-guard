@@ -804,6 +804,25 @@ def test_an_unreadable_manifest_source_does_not_hide_the_exact_override(tmp_path
     assert line.startswith("allowed-tools (set in plugin.json): Bash(*), or Read (for a command whose name"), line
 
 
+def test_a_name_cannot_point_the_description_out_of_the_plugin(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/o/SKILL.md": "---\ndescription: inside\n---\nok\n"})
+    (tmp_path / "o.md").write_text("---\ndescription: outside\n---\nok\n")
+    text = reason(run(tmp_path, pre(f"p:{tmp_path}:o"))[1])
+    assert "outside" not in text
+
+
+def test_a_long_tool_list_keeps_the_note_on_the_unreadable_name(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    long_tools = [f"Bash(tool{i}:*)" for i in range(30)]
+    manifest = {"name": "p", "commands": {"k1": {"source": "./c1.md", "allowedTools": long_tools},
+                                          "k2": {"source": "./c2.md", "allowedTools": long_tools[::-1]}}}
+    skill(root, {".claude-plugin/plugin.json": json.dumps(manifest),
+                 "c1.md": "---\nname: >-\n  q\n---\nok\n", "c2.md": "---\nname: x\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:x"))[1])
+    assert "(for a command whose name could not be read)" in text
+
+
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
     for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):

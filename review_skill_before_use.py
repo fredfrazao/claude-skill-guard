@@ -187,6 +187,12 @@ def _is_plugin(target: pathlib.Path) -> bool:
         return False
 
 
+def _lexically_in(path: pathlib.Path, root: pathlib.Path) -> bool:
+    """path stays under root by its name alone: a skill name with "/" or ".." in it cannot point out of the
+    plugin. Symlinks are not resolved, since a plugin may link its own files from elsewhere."""
+    return _under(pathlib.Path(os.path.normpath(path)), pathlib.Path(os.path.normpath(root)))
+
+
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
     plugin, the skill or command of that name. A call with the plugin prefix takes the folder of that name
@@ -199,25 +205,26 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     sub = plugin.split(":")[1:]
     folder = target / "skills" / skill / "SKILL.md"
     exact = target / "commands" / pathlib.Path(*sub, f"{skill}.md") if sub else folder
-    if plugin and exact.is_file():
+    if plugin and _lexically_in(exact, target) and exact.is_file():
         return exact  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     try:
         named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
     except OSError:
         named = []
+    folder_ok = _lexically_in(folder, target)  # a name with "/" or ".." in it: only the frontmatter names count
     for md in named:
         own = _frontmatter_name(md)
         if own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2]):
             return md
     folder = target / "skills" / skill / "SKILL.md"
-    if folder.is_file() and _frontmatter_name(folder) in (None, skill):
+    if folder_ok and folder.is_file() and _frontmatter_name(folder) in (None, skill):
         return folder
     for f in [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / skill / "SKILL.md"]:
-        if f.is_file():
+        if _lexically_in(f, target) and f.is_file():
             return f
     if (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
         return target / "SKILL.md"
-    if folder.is_file():  # renamed by its frontmatter, but the folder is what was asked for
+    if folder_ok and folder.is_file():  # renamed by its frontmatter, but the folder is what was asked for
         return folder
     return None
 
@@ -264,7 +271,7 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
         tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
         if not tools:
             return ""
-        return ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)
+        return _show(", ".join(map(str, tools)) if isinstance(tools, list) else str(tools), 100)
 
     plugin_commands = []
     for t in targets:
@@ -296,7 +303,8 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     maybe = [m for m in maybe if m != exact]
     if not maybe:
         return exact
-    unread = " or ".join(maybe) + " (for a command whose name could not be read)"
+    unread = " or ".join(maybe[:3]) + (f" (+{len(maybe) - 3} more)" if len(maybe) > 3 else "") \
+        + " (for a command whose name could not be read)"
     return f"{exact}, or {unread}" if exact else unread
 
 
@@ -516,7 +524,7 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         lines.append("allowed-tools: unknown (plugin.json has too many commands to check)"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))
     elif override:
-        lines.append(f"allowed-tools (set in plugin.json): {_show(override, 100)}"
+        lines.append(f"allowed-tools (set in plugin.json): {override}"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))
     elif not described:
         lines.append("allowed-tools: unknown (the skill's own file was not found)")
