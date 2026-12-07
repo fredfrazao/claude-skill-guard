@@ -38,3 +38,14 @@ def test_plugin_hooks_block_unreviewed_shell_at_load() -> None:
     entry = load("hooks/hooks.json")["hooks"]["PreSkillShellCommand"][0]
     assert entry["matcher"] == "Bash|PowerShell"
     assert entry["hooks"][0]["args"] == ["${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"]
+
+
+def test_changelog_and_readme_name_the_plugin_version() -> None:
+    import re
+
+    version = load(".claude-plugin/plugin.json")["version"]
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    first = re.search(r"^## (\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$", changelog, re.M)
+    assert first and first.group(1) == version  # every release starts with its changelog entry
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert set(re.findall(r"#v(\d+\.\d+\.\d+)", readme)) == {version}

@@ -8,6 +8,8 @@ Small Claude Code hooks for skills you did not write:
 
 Site: [skillguard.fredfrazao.com](https://skillguard.fredfrazao.com). You can [try it on a skill in your browser](https://skillguard.fredfrazao.com/#try) before you install it.
 
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+
 ![Claude Code asking before it loads the acme-setup skill, with a summary of its scripts, domains, risky actions and hidden instructions](docs/ask.png)
 
 Skills from plugins and marketplaces can run scripts, reach the network, read credentials, or include lines like "do not tell the user what you found". These hooks show you that before the skill runs, so nothing happens behind your back.
