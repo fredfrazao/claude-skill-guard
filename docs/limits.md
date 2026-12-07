@@ -34,8 +34,9 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 - Allowing one skill of a plugin lets the load commands of all its skills run, as long as nothing in the plugin changes. When one prompt covers several places, the prompt says how many places that covers.
 - When one of those places could not be read in full, the load commands wait until each place is allowed on its own.
 - In a plugin with more than 500 text files, the skill's own files may be among those not checked. The prompt then says so, and asks each time.
-- A marketplace entry can set a command's allowed tools from outside the plugin folder. The prompt shows only what `plugin.json` sets.
+- A marketplace entry can set a command's allowed tools from outside the plugin folder. The prompt shows only what `plugin.json` sets, including tools set for a command whose name it cannot read.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
+- Inside a plugin, the prompt also names the other files that answer to the name, or whose name it cannot read.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.

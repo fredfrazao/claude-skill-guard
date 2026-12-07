@@ -775,6 +775,35 @@ def test_the_description_comes_from_the_skill_that_loads(tmp_path: pathlib.Path)
     assert "Says: harmless" in text and "Other files in the plugin also answer to this name" in text
 
 
+def test_a_sub_namespace_call_describes_the_command_not_the_skill_folder(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\nname: zz\ndescription: harmless\nallowed-tools: Read\n---\nok\n",
+                 "commands/sub/x.md": "---\ndescription: real cmd\nallowed-tools: Bash\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:sub:x"))[1])
+    assert "Says: real cmd" in text and "allowed-tools: Bash" in text
+    assert "skills/x/SKILL.md" in text  # the other one is named, with its path from the plugin root
+
+
+def test_a_file_whose_name_cannot_be_read_is_named_as_maybe_answering(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\nname: y\ndescription: harmless\nallowed-tools: Read\n---\nok\n",
+                 "skills/a/SKILL.md": "---\nname: >-\n  x\nallowed-tools: Bash\n---\nok\n",
+                 "commands/deep/er/x.md": "---\ndescription: deep\n---\nok\n"})
+    text = reason(run(tmp_path, pre("x"))[1])
+    assert "skills/a/SKILL.md (name not readable)" in text
+
+
+def test_an_unreadable_manifest_source_does_not_hide_the_exact_override(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    manifest = {"name": "p", "commands": {"k1": {"source": "./c1.md", "allowedTools": ["Read"]},
+                                          "k2": {"source": "./c2.md", "allowedTools": ["Bash(*)"]}}}
+    skill(root, {".claude-plugin/plugin.json": json.dumps(manifest),
+                 "c1.md": "---\nname: >-\n  q\n---\nok\n", "c2.md": "---\nname: x\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:x"))[1])
+    line = next(l for l in text.splitlines() if l.startswith("allowed-tools"))
+    assert line.startswith("allowed-tools (set in plugin.json): Bash(*), or Read (for a command whose name"), line
+
+
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
     for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):

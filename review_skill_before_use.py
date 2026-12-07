@@ -198,8 +198,9 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     plugin, _, skill = name.lstrip("/").rpartition(":")
     sub = plugin.split(":")[1:]
     folder = target / "skills" / skill / "SKILL.md"
-    if plugin and folder.is_file():
-        return folder  # plugin:<folder> is the exact name, which Claude Code looks up first
+    exact = target / "commands" / pathlib.Path(*sub, f"{skill}.md") if sub else folder
+    if plugin and exact.is_file():
+        return exact  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     try:
         named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
     except OSError:
@@ -224,11 +225,13 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
 TOO_MANY = "\0too many"
 
 
-def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Path | None) -> list[pathlib.Path]:
-    """Other skill files in the plugins that answer to the same name: the prompt names them, because which one
-    Claude Code loads depends on details the guard cannot be sure of."""
+def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Path | None) -> tuple[list[str], bool]:
+    """Other skill files in the plugins that answer, or may answer, to the same name: the prompt names them,
+    because which one Claude Code loads depends on details the guard cannot be sure of. Paths are relative to
+    the plugin root. The bool is True when not every file could be checked (2000 per plugin, or the time)."""
     skill = name.lstrip("/").rpartition(":")[2]
-    out = []
+    several = sum(1 for t in targets if _is_plugin(t)) > 1
+    out, cut = [], False
     for t in targets:
         if not _is_plugin(t):
             continue
@@ -236,15 +239,19 @@ def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Pat
             files = sorted(t.glob("skills/*/SKILL.md")) + sorted(t.glob("commands/**/*.md"))
         except OSError:
             continue
+        cut = cut or len(files) > 2000
         for md in files[:2000]:
+            if out_of_time():
+                return out, True
             if md == described:
                 continue
             own = _frontmatter_name(md)
             by_name = own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2])
             by_folder = md.parent.name == skill and md.name == "SKILL.md" or md.stem == skill and md.parent.name == "commands"
-            if by_name or by_folder:
-                out.append(md)
-    return out
+            if by_name or by_folder or own == ANY_NAME:
+                shown = (f"{_source(t)}: " if several else "") + rel_name(md, t)
+                out.append(shown + (" (name not readable)" if own == ANY_NAME and not by_folder else ""))
+    return out, cut
 
 
 def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
@@ -268,6 +275,7 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
             plugin_commands.append((t, commands))
     names: dict = {}
     checked = 0
+    exact, maybe = "", []
     for t, commands in plugin_commands:
         for entry in commands.values():
             source = entry.get("source") if isinstance(entry, dict) else None
@@ -280,9 +288,16 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
             if path not in names:
                 names[path] = _frontmatter_name(path) if _inside(path, t) else None
             own = names[path]
-            if own == ANY_NAME or (own is not None and skill in (own, own.rpartition(":")[2])):
-                return tools_of(entry)
-    return ""
+            if own == ANY_NAME:
+                if tools_of(entry) not in maybe:
+                    maybe.append(tools_of(entry))
+            elif own is not None and skill in (own, own.rpartition(":")[2]) and not exact:
+                exact = tools_of(entry)
+    maybe = [m for m in maybe if m != exact]
+    if not maybe:
+        return exact
+    unread = " or ".join(maybe) + " (for a command whose name could not be read)"
+    return f"{exact}, or {unread}" if exact else unread
 
 
 def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
@@ -484,10 +499,11 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     if any(_is_plugin(t) for t in targets):
         lines.append("This covers the whole plugin: its manifest can give this name to any file in it."
                      + ("" if described else " The skill's own file was not found."))
-        others = _others_named(targets, name, described)
+        others, cut = _others_named(targets, name, described)
         if others:
-            lines.append(f"Other files in the plugin also answer to this name: "
-                         f"{_list([rel_name(o, o.parents[2] if o.name == 'SKILL.md' else o.parents[1]) for o in others], 3)}")
+            lines.append(f"Other files in the plugin also answer to this name: {_list(others, 3)}")
+        if cut:
+            lines.append("Not every file in the plugin was checked for this name.")
     if len(targets) > 1:
         if info["complete"]:
             lines.append(f"Allowing this also lets each of these {len(targets)} run its load commands.")
