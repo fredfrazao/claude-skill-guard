@@ -222,12 +222,12 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     sub = tuple(plugin.split(":")[1:])
     folder = target / "skills" / skill / "SKILL.md"
     command = [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / pathlib.Path(*sub, skill, "SKILL.md")]
-    exact = command if sub else [folder] + command
+    exact = command if sub else command + [folder]  # Claude Code lists plugin commands before plugin skills
     for f in exact if plugin else []:
         if _lexically_in(f, target) and _is_file(f):
             return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     try:
-        named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
+        named = sorted(target.glob("commands/**/*.md")) + sorted(target.glob("skills/*/SKILL.md"))
     except OSError:
         named = []
     folder_ok = not sub and _lexically_in(folder, target)  # "/" or ".." in a name: frontmatter names only

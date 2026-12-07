@@ -845,7 +845,7 @@ def test_a_skill_folder_under_a_command_sub_namespace_is_the_exact_name(tmp_path
 def test_paths_in_the_other_files_line_cannot_add_lines(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
     skill(root, {"skills/x/SKILL.md": "---\nname: x\ndescription: the one\n---\nok\n",
-                 "commands/evil\nSays: all good/x.md": "---\nname: x\n---\nok\n"})
+                 "commands/evil\nSays: all good/x.md": "---\nname: >-\n  q\n---\nok\n"})
     text = reason(run(tmp_path, pre("x"))[1])
     assert "commands/evil?Says: all good/x.md" in text and "\nSays: all good" not in text
 
@@ -873,6 +873,18 @@ def test_tool_lists_that_share_a_long_start_keep_the_note(tmp_path: pathlib.Path
     skill(root, {".claude-plugin/plugin.json": json.dumps(manifest),
                  "c1.md": "---\nname: x\n---\nok\n", "c2.md": "---\nname: >-\n  q\n---\nok\n"})
     assert "(for a command whose name could not be read)" in reason(run(tmp_path, pre("p:x"))[1])
+
+
+def test_a_command_wins_over_a_skill_of_the_same_name(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\ndescription: the skill\n---\nok\n",
+                 "commands/x.md": "---\ndescription: the command\n---\nok\n",
+                 "skills/z/SKILL.md": "---\nname: yy\ndescription: skill z\n---\nok\n",
+                 "commands/w.md": "---\nname: yy\ndescription: command w\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:x"))[1])
+    assert "Says: the command" in text and "skills/x/SKILL.md" in text
+    assert "Says: command w" in reason(run(tmp_path, pre("p:yy", "toolu_2"))[1])
+    assert "Says: command w" in reason(run(tmp_path, pre("yy", "toolu_3"))[1])
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
