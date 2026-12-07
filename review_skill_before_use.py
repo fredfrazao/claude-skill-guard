@@ -206,10 +206,10 @@ def _inspect_one(target: pathlib.Path) -> dict:
     complete, scan_full = True, False
     for path, kind, rel in entries:
         shown = _show(rel, 40)
-        if kind == "truncated":
+        if kind == "truncated":  # the walk stopped there; what came before is still hashed
             notes.append("files after the first 10,000 entries")
             complete = False
-            break
+            continue
         if kind == "unreadable":
             _record(digest, kind, rel)
             notes.append(f"{shown} (folder could not be listed)")
@@ -501,8 +501,8 @@ def main(payload: dict) -> None:
     if not name:
         return
     targets = skill_dirs(name)
-    plugin = name.lstrip("/").rpartition(":")[0]
-    if not targets and event == "PreToolUse" and plugin and ":" not in plugin and _plugin_roots(plugin):
+    plugin = name.lstrip("/").rpartition(":")[0].split(":")[0]
+    if not targets and event == "PreToolUse" and plugin and _plugin_roots(plugin):
         _ask(f"skill-guard could not find the files of '{_show(name)}' in the plugin '{_show(plugin)}', so it cannot "
              "show what it does. Allow it only if you trust that plugin.")
         return
