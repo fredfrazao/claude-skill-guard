@@ -213,25 +213,40 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
             return f
     if (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
         return target / "SKILL.md"
+    if folder.is_file():  # renamed by its frontmatter, but the folder is what was asked for
+        return folder
     return None
 
 
 def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     """allowed-tools a plugin's manifest sets for a command, which Claude Code applies over the file's own:
-    found by the manifest key, or by the frontmatter name of the file the entry points to."""
+    found by the manifest key, or by the frontmatter name of the file the entry points to (one it cannot read
+    counts). Stops at 500 entries or when the time budget is used."""
     skill = name.lstrip("/").rpartition(":")[2]
+
+    def tools_of(entry) -> str:
+        tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
+        if not tools:
+            return ""
+        return ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)
+
+    plugin_commands = []
     for t in targets:
         commands = _manifest(t).get("commands") if _is_plugin(t) else None
-        for key, entry in (commands.items() if isinstance(commands, dict) else []):
-            if not isinstance(entry, dict):
+        if isinstance(commands, dict):
+            if tools_of(commands.get(skill)):
+                return tools_of(commands.get(skill))
+            plugin_commands.append((t, commands))
+    for t, commands in plugin_commands:
+        for i, entry in enumerate(commands.values()):
+            if i >= 500 or out_of_time():
+                break
+            source = entry.get("source") if isinstance(entry, dict) else None
+            if not tools_of(entry) or not isinstance(source, str) or not _inside(t / source, t):
                 continue
-            source = entry.get("source")
-            own = _frontmatter_name(t / source) if isinstance(source, str) and _inside(t / source, t) else None
-            if key != skill and (own is None or skill not in (own, own.rpartition(":")[2])):
-                continue
-            tools = entry.get("allowedTools", entry.get("allowed-tools"))
-            if tools:
-                return ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)
+            own = _frontmatter_name(t / source)
+            if own == ANY_NAME or (own is not None and skill in (own, own.rpartition(":")[2])):
+                return tools_of(entry)
     return ""
 
 
@@ -434,7 +449,7 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     if any(_is_plugin(t) for t in targets):
         lines.append("This covers the whole plugin: its manifest can give this name to any file in it."
                      + ("" if described else " The skill's own file was not found."))
-    if len(targets) > 1:
+    if len(targets) > 1 and info["complete"]:
         lines.append(f"Allowing this also lets each of these {len(targets)} run its load commands.")
         lines.append(f"Also answers to this name: {_list([_source(t) for t in targets[1:]], 3)} (all reviewed here)")
     if fm.get("description"):

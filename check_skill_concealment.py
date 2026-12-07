@@ -186,6 +186,11 @@ def _is_fallback(skill_md: pathlib.Path) -> bool:
         return False
     if not m:
         return False
+    if _frontmatter_name(skill_md) == ANY_NAME:
+        return True  # written in a way a line-by-line read cannot follow: it may set fallback
+    keys = re.findall(r"^[\"']?fallback[\"']?[ \t]*:", m.group(1), re.M)
+    if len(keys) > 1:
+        return True
     k = re.search(r"^[\"']?fallback[\"']?[ \t]*:(.*)$", m.group(1), re.M)
     if not k:
         return False
@@ -388,9 +393,9 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
 
 def _skill_md(folder: pathlib.Path) -> pathlib.Path | None:
     """The folder's SKILL.md, in any case (Claude Code matches skill.md too)."""
-    if (folder / "SKILL.md").is_file():
-        return folder / "SKILL.md"
     try:
+        if (folder / "SKILL.md").is_file():
+            return folder / "SKILL.md"
         for entry in folder.iterdir():
             if entry.name.lower() == "skill.md" and entry.is_file():
                 return entry
@@ -433,17 +438,21 @@ def _skills_in(base: pathlib.Path, skill: str, names: tuple[str, ...] = ()) -> l
 def _commands_in(base: pathlib.Path, skill: str, sub: tuple[str, ...] = ()) -> list[tuple[pathlib.Path, str]]:
     """User and project commands: commands/<sub>/<skill>.md, a folder commands/<sub>/<skill>/ with a SKILL.md,
     and a SKILL.md at the top of the commands folder (named after that folder). Their frontmatter name does
-    not rename them. A command never ends the search: a skill of that name wins over it, and one marked
-    `fallback` gives its name up to a plugin skill."""
+    not rename them. A command never ends the search: a skill of that name wins over it. One that may give
+    its name up (`fallback`, frontmatter it cannot read, or a .md next to a SKILL.md, which Claude Code skips)
+    does not hold back the plugins either."""
     here = base.joinpath(*sub)
     found = []
-    for path, md in [(here / f"{skill}.md", here / f"{skill}.md"), (here / skill, _skill_md(here / skill)),
-                     (base, _skill_md(base) if not sub and skill == base.name else None)]:
-        try:
+    try:
+        shadowed = _skill_md(here) is not None
+        candidates = [(here / f"{skill}.md", here / f"{skill}.md", shadowed), (here / skill, _skill_md(here / skill), False),
+                      (base, _skill_md(base) if not sub and skill == base.name else None, False)]
+        for path, md, skipped in candidates:
             if md and md.is_file():
-                found.append((path, "any" if _is_fallback(md) else "alias"))
-        except OSError:
-            pass
+                loose = skipped or _is_fallback(md) or _frontmatter_name(md) == ANY_NAME
+                found.append((path, "any" if loose else "alias"))
+    except OSError:
+        pass
     return found
 
 

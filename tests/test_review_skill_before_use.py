@@ -817,3 +817,40 @@ def test_a_corrupt_parts_entry_does_not_block_load_commands(tmp_path: pathlib.Pa
 def test_emoji_names_are_cleaned_like_claude_code(tmp_path: pathlib.Path) -> None:
     import check_skill_concealment as c
     assert c._sanitized("my \U0001F600 skill") == "my----skill"
+
+
+def test_a_command_that_may_give_its_name_up_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
+    for i, files in enumerate([{".claude/commands/x.md": "---\n{fallback: true}\n---\nok\n"},
+                               {".claude/commands/x.md": "---\nfallback: false\nfallback: true\n---\nok\n"},
+                               {".claude/commands/x.md": "ok\n", ".claude/commands/SKILL.md": "top\n"}]):
+        project = tmp_path / f"work{i}"
+        (project / ".git").mkdir(parents=True)
+        skill(project, files)
+        assert any(d.name == "1.0.0" for d in run_dirs(tmp_path, project, "x")), files
+
+
+def test_a_big_manifest_does_not_slow_the_prompt(tmp_path: pathlib.Path) -> None:
+    import time
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps(
+        {"name": "p", "commands": {f"k{i}": {"source": "./c.md", "allowedTools": ["Read"]} for i in range(50_000)}}),
+        "c.md": "---\nname: other\n---\nok\n"})
+    start = time.monotonic()
+    assert reason(run(tmp_path, pre("p:a"))[1])
+    assert time.monotonic() - start < 10
+
+
+def test_an_unreadable_skills_folder_does_not_hide_the_warning(tmp_path: pathlib.Path) -> None:
+    import os
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    skill(tmp_path / ".claude/skills/locked", {"SKILL.md": "x\n"})
+    os.chmod(tmp_path / ".claude/skills/locked", 0)
+    try:
+        code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
+                "print(json.dumps([str(d) for d in c.skill_dirs('setup')]))")
+        out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
+                             env={"HOME": str(tmp_path)})
+        assert out.returncode == 0 and "setup" in out.stdout
+    finally:
+        os.chmod(tmp_path / ".claude/skills/locked", 0o755)
