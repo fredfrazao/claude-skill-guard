@@ -32,7 +32,6 @@
   // Python's \s and str.split() also treat \x1c-\x1f and \x85 as whitespace.
   var WS = /[\s\x1c-\x1f\x85]/g, WS_RUN = /[\s\x1c-\x1f\x85]+/;
   var decoder = new TextDecoder("utf-8", { ignoreBOM: true });  // the BOM is dropped below, as in Python
-  var IGNORED = new Set(P.ignoredFiles);
 
   // Like decode() in Python: invalid bytes and U+FFFD dropped; TextDecoder already drops a leading BOM.
   function decode(bytes) {
@@ -81,7 +80,7 @@
     var parts = path.split("/");
     for (var i = 0; i < parts.length - 1; i++) if (SKIP.has(parts[i])) return false;
     var name = parts[parts.length - 1];
-    return !SKIP.has(name) && !IGNORED.has(name) && TEXT.has(suffix(path));
+    return !SKIP.has(name) && TEXT.has(suffix(path));
   }
 
   function textFiles(files) {
@@ -166,13 +165,20 @@
   // _inspect_one(): SHA-256 of every file, framed (kind, path length, path, the file's own SHA-256);
   // signals and domains from the text files only.
   async function inspect(files) {
-    var sorted = files.filter(function (f) { return !IGNORED.has(f.path.split("/").pop()); }).sort(function (a, b) {
+    var sorted = files.slice().sort(function (a, b) {
       var sa = a.path !== "SKILL.md", sb = b.path !== "SKILL.md";
       return sa !== sb ? (sa ? 1 : -1) : byCodePoint(a.path, b.path);
     });
     var chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], notes = [], onlyHashed = [];
     var count = 0, scanned = 0, scannedBytes = 0, hashed = 0, complete = true, scanFull = false;
-    if (sorted.length > P.maxEntries) {
+    // The plugin counts folders as entries too.
+    var folders = new Set();
+    sorted.forEach(function (f) {
+      var parts = f.path.split("/");
+      for (var i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join("/"));
+    });
+    var truncated = sorted.length + folders.size > P.maxEntries;
+    if (truncated) {
       sorted = sorted.slice(0, P.maxEntries);
       complete = false;
     }
@@ -217,6 +223,7 @@
         if (domains.indexOf(host) < 0) domains.push(host);
       }
     }
+    if (truncated) notes.push("files after the first 10,000 entries");
     if (onlyHashed.length) {
       notes.push(onlyHashed.length + " file(s) not text, only hashed: " + onlyHashed.slice(0, 3).join(", ")
                  + (onlyHashed.length > 3 ? " (+" + (onlyHashed.length - 3) + " more)" : ""));

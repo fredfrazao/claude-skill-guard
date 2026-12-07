@@ -37,7 +37,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    rel_name, scan, skill_dirs, start_clock,
+    _plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -201,7 +201,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
     digest = hashlib.sha256()
     entries = [(path, kind, rel_name(path, target)) for path, kind in _walk(target)]
     entries.sort(key=lambda e: (e[2] != "SKILL.md", e[2]))  # SKILL.md first, so it is always read
-    scripts, signals, domains, notes, only_hashed = [], {}, [], [], []
+    scripts, signals, domains, notes, only_hashed, links_read = [], {}, [], [], [], []
     files = scanned = scanned_bytes = hashed = 0
     complete, scan_full = True, False
     for path, kind, rel in entries:
@@ -227,7 +227,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
                 notes.append(f"{shown} (symlink out of the skill, not read)")
                 complete = False
                 continue
-            notes.append(f"{shown} (symlink out of the skill, read)")
+            links_read.append(shown)
             kind = "file" if path.suffix.lower() in TEXT_SUFFIXES else "other"
         if out_of_time():
             notes.append(f"files after the first {files}: the check ran out of time")
@@ -287,7 +287,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
     if only_hashed:
         notes.append(f"{len(only_hashed)} file(s) not text, only hashed: {_list(only_hashed, 3)}")
     return {"sha": digest.hexdigest(), "files": files, "scripts": scripts, "signals": signals, "domains": domains,
-            "notes": notes, "complete": complete}
+            "notes": notes, "complete": complete, "links_read": links_read}
 
 
 def inspect(targets) -> dict:
@@ -300,11 +300,12 @@ def inspect(targets) -> dict:
         return infos[0]
     out = {"sha": hashlib.sha256(("multi\0" + "\0".join(i["sha"] for i in infos)).encode()).hexdigest(),
            "files": sum(i["files"] for i in infos), "scripts": [], "signals": {}, "domains": [], "notes": [],
-           "complete": all(i["complete"] for i in infos)}
+           "complete": all(i["complete"] for i in infos), "links_read": []}
     for i in infos:
         out["scripts"] += [s for s in i["scripts"] if s not in out["scripts"]]
         out["domains"] += [d for d in i["domains"] if d not in out["domains"]]
         out["notes"] += i["notes"]
+        out["links_read"] += i.get("links_read", [])
         for k, v in i["signals"].items():
             out["signals"].setdefault(k, v)
     return out
@@ -336,6 +337,8 @@ def _list(items: list[str], limit: int) -> str:
 
 _LINE = re.compile(r":\d+ \"")
 MAX_PENDING = 50
+# Calls waiting for an answer. A skill name never has a "/", so no skill can use this key.
+PENDING = "skill-guard/pending"
 
 
 def facts(info: dict, hits: list[str]) -> dict:
@@ -383,6 +386,8 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         lines.append(f"Domains: {_list([_show(d, 60) for d in info['domains']], 5)}")
     if hits:
         lines.append(f"Asks to hide things: {_list(hits, 3)}")
+    if info.get("links_read"):
+        lines.append(f"Symlinks out of the skill, read and hashed: {_list(info['links_read'], 3)}")
     if info["notes"]:
         lines.append(f"Not read: {_list(info['notes'], 3)}")
     if info["complete"]:
@@ -423,8 +428,15 @@ def _update(change) -> bool:
 
 
 def _pending(state: dict) -> dict:
-    p = state.get("_pending")
+    p = state.get(PENDING)
     return p if isinstance(p, dict) else {}
+
+
+def _at(entry) -> float:
+    try:
+        return float(entry.get("at") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
 
 
 def _emit(payload: dict) -> None:
@@ -464,7 +476,7 @@ def shell_command(payload: dict) -> None:
     state = _load(STATE)
     # Matched by SHA, not by name: Claude may have called a plugin skill by its short name.
     if info["complete"] and any(isinstance(v, dict) and v.get("sha") == info["sha"]
-                                for k, v in state.items() if not k.startswith("_")):
+                                for k, v in state.items() if k != PENDING):
         return
     call = str(payload.get("tool_use_id") or "")  # "<Skill call id>:preamble-0" in Claude Code 2.1.335
     for key, pending in _pending(state).items():
@@ -489,6 +501,11 @@ def main(payload: dict) -> None:
     if not name:
         return
     targets = skill_dirs(name)
+    plugin = name.lstrip("/").rpartition(":")[0]
+    if not targets and event == "PreToolUse" and plugin and ":" not in plugin and _plugin_roots(plugin):
+        _ask(f"skill-guard could not find the files of '{_show(name)}' in the plugin '{_show(plugin)}', so it cannot "
+             "show what it does. Allow it only if you trust that plugin.")
+        return
     if not targets:
         return  # built-in or not on disk: normal permissions apply
     if all(_trusted(t) for t in targets):
@@ -524,10 +541,12 @@ def main(payload: dict) -> None:
         def remember(s: dict) -> None:
             now = time.time()
             pending = {k: v for k, v in _pending(s).items()  # a day is enough to answer a prompt
-                       if isinstance(v, dict) and now - float(v.get("at") or 0) < 86_400}
+                       if isinstance(v, dict) and now - _at(v) < 86_400}
             pending[call] = {"name": name, "sha": info["sha"], "at": now}
-            newest = sorted(pending.items(), key=lambda kv: float(kv[1].get("at") or 0))[-MAX_PENDING:]
-            s["_pending"] = dict(newest)
+            newest = sorted(pending.items(), key=lambda kv: _at(kv[1]))[-MAX_PENDING:]
+            s[PENDING] = dict(newest)
+            if isinstance(s.get("_pending"), dict) and "sha" not in s["_pending"]:
+                del s["_pending"]  # where skill-guard 1.6 kept them
         _update(remember)
     _ask(summary(name, targets, info, before))
 

@@ -10,9 +10,10 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 - **Fix: the SHA-256 covers every file in full.** Images, binaries, `node_modules`, bytes past 1 MB and where symlinks point were left out, so they could change without a new prompt. A file a symlink points to outside the skill is now read too.
 - **Fix: approvals keep the full SHA-256.** Only 12 characters were kept, which a skill author could match with a second version. Skills you allowed before are asked about once more.
 - **Fix: only the version you saw is recorded.** A skill that changed between the prompt and its use, or that was never asked about, was recorded as allowed.
-- **Fix: a check that fails no longer lets a skill through.** The hooks set `onFailure: "block"`, stop reading after 6 seconds and still ask, and a state file that cannot be written no longer drops the prompt.
+- **Fix: a check that fails no longer lets a skill through.** The hooks set `onFailure: "block"`, stop reading after 4.5 seconds and still ask, and a state file that cannot be written no longer drops the prompt.
 - **Fix: the right skill is reviewed.** The plugin version comes from `installed_plugins.json`, and names with spaces or accents, frontmatter names, nested skills and `.claude/commands` are found.
-- A load command whose skill is not found is blocked.
+- A load command whose skill is not found is blocked. A plugin skill whose files are not found is asked about.
+- A symlink that points back to itself no longer stops the review.
 - Commands in `.claude/commands` are reviewed like skills, so their load commands wait for your answer too.
 - `` ```! `` blocks, `allowed-tools` as a YAML list, a quoted `hooks:` key and a file that starts with a BOM are read correctly. "network" no longer fires on the skill's own name.
 - Runs on Python 3.9, the `python3` that ships with macOS.

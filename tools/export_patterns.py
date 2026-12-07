@@ -44,7 +44,6 @@ def patterns() -> dict:
         "textSuffixes": sorted(concealment.TEXT_SUFFIXES),
         "scriptSuffixes": sorted(review.SCRIPT_SUFFIXES),
         "skipDirs": sorted(concealment.SKIP_DIRS),
-        "ignoredFiles": sorted(concealment.IGNORED_FILES),
         "maxFileBytes": concealment.MAX_FILE_BYTES,
         "maxFiles": concealment.MAX_FILES,
         "maxTotalBytes": concealment.MAX_TOTAL_BYTES,

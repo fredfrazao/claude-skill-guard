@@ -175,9 +175,6 @@
     "node_modules",
     "venv"
   ],
-  "ignoredFiles": [
-    ".DS_Store"
-  ],
   "maxFileBytes": 1000000,
   "maxFiles": 500,
   "maxTotalBytes": 10000000,

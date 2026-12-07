@@ -21,6 +21,7 @@ Manual test:
 from __future__ import annotations  # also runs on the python3 3.9 that ships with macOS
 
 import bisect
+import glob
 import json
 import os
 import pathlib
@@ -62,7 +63,6 @@ CODE_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", 
                  ".php", ".lua", ".ps1", ".psm1", ".bat", ".cmd", ".json", ".yaml", ".yml", ".toml"}
 TEXT_SUFFIXES = {"", ".md", ".mdx", ".markdown", ".txt", ".rst", ".html"} | CODE_SUFFIXES
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
-IGNORED_FILES = {".DS_Store"}  # written by Finder: not part of the skill, not hashed
 MAX_FILE_BYTES = 1_000_000  # larger files: the first 1 MB is scanned (all of it is hashed)
 MAX_FILES = 500  # text files scanned per skill
 MAX_TOTAL_BYTES = 10_000_000  # bytes scanned per skill
@@ -70,7 +70,8 @@ MAX_ENTRIES = 10_000  # files and folders walked per skill; past this the skill 
 MAX_HASH_BYTES = 200_000_000  # bytes hashed per skill; same
 # Claude Code stops a hook after its timeout (15 s here) and, without onFailure "block", carries on.
 # Past this budget the hooks stop reading and say so, so they always answer in time.
-TIME_BUDGET = 4.5  # one regex pass over 1 MB can take 3.5 s more on a slow machine
+TIME_BUDGET = 4.5  # plain text reads at about 0.5 s per MB; a crafted file can take longer (then the hook fails closed)
+NESTED_BUDGET = 1.0  # seconds for the walk that looks for nested .claude/skills folders
 _clock: list[float] = []  # set when a hook starts; empty when the module is used as a library (tests, export)
 
 
@@ -92,12 +93,12 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
         return True
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop before Python 3.13
         return False
 
 
 ANY_NAME = "\0any"  # a name: line that could not be read: it may be any name
-_FM_NAME = re.compile(r"^[\"']?name[\"']?[ \t]*:[ \t]*(.*?)[ \t]*\r?$", re.M)
+_FM_NAME = re.compile(r"^([ \t]*)[\"']?name[\"']?[ \t]*:[ \t]*(.*?)[ \t]*\r?$", re.M)
 
 
 def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
@@ -108,13 +109,25 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
     except OSError:
         return None
     m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---", head, re.S)
-    n = _FM_NAME.search(m.group(1)) if m else None
-    if not n:
+    if not m:
         return None
-    value = re.sub(r"[ \t]+#.*$", "", n.group(1)).strip()
-    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+    names = _FM_NAME.findall(m.group(1))
+    if re.search(r"^[ \t]*\?", m.group(1), re.M) or len(names) > 1 or any(i for i, _ in names):
+        return ANY_NAME  # a complex key, a repeated or an indented name: hard to read the way YAML does
+    if not names:
+        return None
+    raw = names[0][1]
+    if raw.startswith("#"):
+        return None  # only a comment: no name, the folder name is used
+    value = re.sub(r"[ \t]+#.*$", "", raw).strip()
+    quoted = len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]
+    if quoted:
+        if "\\" in value or value.count(value[0]) > 2:
+            return ANY_NAME  # an escape sequence
         value = value[1:-1].strip()
-    if not value or value[0] in "|>&*!{[\"'":
+    elif value in ("~", "null", "Null", "NULL"):
+        return None  # YAML null: the folder name is used
+    if not value or value[0] in "|>&*!{[\"'%@`":
         return ANY_NAME
     return value
 
@@ -144,10 +157,10 @@ def _nested_skill_dirs(skill: str) -> list[pathlib.Path]:
     roots = _project_dirs()
     if not roots:
         return []
-    top, found, seen = roots[-1], [], 0
+    top, found, seen, start = roots[-1], [], 0, time.monotonic()
     for current, dirs, _ in os.walk(top):
         seen += 1
-        if seen > 20_000 or out_of_time():
+        if seen > 20_000 or out_of_time() or time.monotonic() - start > NESTED_BUDGET:
             break
         if pathlib.Path(current).relative_to(top).parts.__len__() >= 8:
             dirs[:] = []
@@ -179,7 +192,7 @@ def _plugin_roots(plugin: str) -> list[pathlib.Path]:
                 continue  # installed for another project
             roots.append(pathlib.Path(str(e["installPath"])))
     if not roots:
-        cached = sorted((CLAUDE / "plugins" / "cache").glob(f"*/{plugin}/*"), key=lambda q: q.stat().st_mtime, reverse=True)
+        cached = sorted((CLAUDE / "plugins" / "cache").glob(f"*/{glob.escape(plugin)}/*"), key=lambda q: q.stat().st_mtime, reverse=True)
         roots = cached[:1]
     return [r for r in dict.fromkeys(roots) if r.is_dir()]
 
@@ -216,20 +229,26 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     found: list[pathlib.Path] = []
     projects = _project_dirs()
     if not prefix:
-        tiers = [
-            _skills_in(CLAUDE / "skills", skill, True),
-            [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill, True)],
-            [f for f in [CLAUDE / "commands" / f"{skill}.md", *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)]
-             if f.is_file()],
-            _nested_skill_dirs(skill),
-            [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill, True)],
+        tiers = [  # evaluated in order, only as far as needed
+            lambda: _skills_in(CLAUDE / "skills", skill, True),
+            lambda: [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill, True)],
+            lambda: [f for f in [CLAUDE / "commands" / f"{skill}.md",
+                                 *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)] if f.is_file()],
+            lambda: _nested_skill_dirs(skill),
+            lambda: [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill, True)],
         ]
         for tier in tiers:
-            if tier:
-                return list(dict.fromkeys(tier))
+            here = tier()
+            found += here
+            # A folder or file of that name settles it. A match only by frontmatter name may lose to a folder
+            # of that name further down, so the search goes on and the prompt covers both.
+            if any(d.name == skill or d.name == f"{skill}.md" for d in here):
+                return list(dict.fromkeys(found))
+        if found:
+            return list(dict.fromkeys(found))
         # A plugin skill also answers to its short name when no other skill or command has it.
         plugins = sorted((CLAUDE / "plugins" / "cache").glob("*/*/*/skills"))
-        found = [d for base in plugins for d in _skills_in(base, skill, False)
+        found = [d for base in plugins for d in _skills_in(base, skill, True)
                  if _plugin_roots(base.parent.parent.name) and base.parent in _plugin_roots(base.parent.parent.name)]
         return list(dict.fromkeys(found))
     parts = prefix.replace(":", "/").split("/")
@@ -237,9 +256,11 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
         return []
     if ":" not in prefix and "/" not in prefix:  # plugin:skill
         for root in _plugin_roots(prefix):
-            found += _skills_in(root / "skills", skill, False, (f"{prefix}:{skill}",))
-            if _frontmatter_name(root / "SKILL.md") in (skill, f"{prefix}:{skill}"):
-                found.append(root)  # a single skill at the plugin root
+            # The folder name counts too: if the guard misreads a frontmatter name, it reviews one skill too many.
+            found += _skills_in(root / "skills", skill, True, (f"{prefix}:{skill}",))
+            own = _frontmatter_name(root / "SKILL.md") if (root / "SKILL.md").is_file() else False
+            if own in (skill, f"{prefix}:{skill}", ANY_NAME) or (own is None and skill == prefix):
+                found.append(root)  # a single skill at the plugin root; without a name it takes the plugin's
             if (root / "commands" / f"{skill}.md").is_file():
                 found.append(root / "commands" / f"{skill}.md")
         if prefix == "anthropic-skills":
@@ -272,7 +293,8 @@ def _walk(target: pathlib.Path):
         current, skipped = stack.pop()
         try:
             key = current.resolve()
-        except OSError:
+        except (OSError, RuntimeError):
+            yield current, "unreadable"
             continue
         if key in seen:  # symlink loops
             continue
@@ -287,8 +309,6 @@ def _walk(target: pathlib.Path):
             if entries_seen > MAX_ENTRIES:
                 yield entry, "truncated"
                 return
-            if entry.name in IGNORED_FILES:
-                continue
             if entry.is_symlink():
                 if not _inside(entry, root):
                     yield entry, "leaves"
