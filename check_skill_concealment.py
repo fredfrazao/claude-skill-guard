@@ -100,7 +100,14 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
 
 ANY_NAME = "\0any"  # a name the guard cannot read for sure: it may be any name
 # Claude Code's own frontmatter match: "---", any whitespace up to a line break, then up to the first "---".
-_FM_BLOCK = re.compile(r"---\s*\n([\s\S]*?)---")
+_JS_S = "[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"  # JavaScript's \s
+_FM_BLOCK = re.compile("---" + _JS_S + "*\n([\\s\\S]*?)---")
+# Claude Code parses again, with such values quoted, when the YAML does not parse: the name would change.
+_RETRY_CHARS = re.compile(r"[{}\[\]*&#!|>%@`]|: ")
+# Plain values YAML turns into another type; Claude Code then uses String() of it (1e3 -> "1000").
+_TYPED = re.compile(r"[-+]?(?:\d[\d_]*(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|\.\d[\d_]*(?:[eE][-+]?\d+)?|\.(?:inf|nan)"
+                    r"|0x[0-9a-f_]+|0o[0-7_]+|0b[01_]+|[\d_]+(?::[0-5]?\d)+(?:\.\d*)?)"
+                    r"|\d{4}-\d\d?-\d\d?(?:[Tt \t].*)?|true|false|yes|no|on|off|y|n", re.I)
 _PLAIN_KEY = re.compile(r"([A-Za-z0-9_-]+)[ \t]*:(?:[ \t]+(.*))?$")
 _NULLS = ("", "~", "null", "Null", "NULL")
 
@@ -119,7 +126,7 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
     m = _FM_BLOCK.match(head)
     if not m:
         # Claude Code reads the whole file; the guard reads 64 KB. "---x" with no closing is no frontmatter.
-        return ANY_NAME if re.match(r"---\s*\n", head) else None
+        return ANY_NAME if re.match("---" + _JS_S + "*\n", head) else None
     body = m.group(1).replace("\r\n", "\n")
     if re.search("[\r\x85\u2028\u2029]", body) or re.search(r"^[ ]*\t", body, re.M):
         return ANY_NAME
@@ -142,7 +149,9 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
         return ANY_NAME
     if not values:
         return None
-    value = re.sub(r"(?:^|[ \t]+)#.*$", "", values[0]).strip()
+    if _RETRY_CHARS.search(values[0]):
+        return ANY_NAME  # a comment, or a value YAML may read another way
+    value = values[0].strip()
     if value[:1] in ("'", '"'):
         q = value[0]
         if len(value) < 2 or value[-1] != q or q in value[1:-1] or "\\" in value:
@@ -151,7 +160,8 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
         return value or None
     if value in _NULLS:
         return None
-    if value[0] in "|>&*!{[%@`,?:-" or ": " in value or value.endswith(":"):
+    if value[0] == "," or (value[0] in "-?:" and value[1:2] in ("", " ", "\t")) or value.endswith(":") \
+            or _TYPED.fullmatch(value):
         return ANY_NAME
     return value
 
@@ -204,61 +214,112 @@ def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
     return found
 
 
+_manifests: dict = {}
+
+
 def _manifest(root: pathlib.Path) -> dict:
-    try:
-        data = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    """A plugin's .claude-plugin/plugin.json, or {} when it is missing, too big or not JSON."""
+    if root not in _manifests:
+        try:
+            with (root / ".claude-plugin" / "plugin.json").open("rb") as fh:
+                raw = fh.read(1_000_001)
+            data = json.loads(raw.decode("utf-8")) if len(raw) <= 1_000_000 else {}
+        except Exception:  # also RecursionError on deeply nested JSON
+            data = {}
+        _manifests[root] = data if isinstance(data, dict) else {}
+    return _manifests[root]
 
 
-def _manifest_paths(root: pathlib.Path, key: str) -> list[pathlib.Path]:
-    """Extra skill or command paths a plugin's manifest declares, kept inside the plugin."""
-    value = _manifest(root).get(key)
-    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    out = []
-    for item in items:
-        if isinstance(item, str) and item and "\0" not in item:
-            path = root / item
-            if _inside(path, root):
-                out.append(path)
-    return out
-
-
-def _plugin_roots(plugin: str) -> list[pathlib.Path]:
-    """Installed folders of a plugin, from installed_plugins.json (the version Claude Code loads); the newest
-    folder in the plugin cache when that file says nothing."""
-    if not _valid(plugin):
-        return []
+def _installed() -> list[tuple[str, pathlib.Path]]:
+    """(name, folder) of every plugin Claude Code loads here: installed_plugins.json, honouring project scope,
+    under both the marketplace entry's name and the manifest's; plus the cache folders it does not list."""
     try:
         data = json.loads((CLAUDE / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
         installs = data.get("plugins") if isinstance(data, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         installs = None
     project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
-    roots = []
+    out, listed = [], set()
     for key, entries in (installs.items() if isinstance(installs, dict) else []):
         if not isinstance(entries, list):
             continue
+        entry_name = str(key).split("@", 1)[0]
+        listed.add(entry_name)
         for e in entries:
             if not isinstance(e, dict) or not e.get("installPath"):
-                continue
-            # Its skills are named after the manifest's name, which can differ from the marketplace entry.
-            if plugin not in (str(key).split("@", 1)[0], _manifest(pathlib.Path(str(e["installPath"]))).get("name")):
                 continue
             where = str(e.get("projectPath") or "")
             if e.get("scope") in ("project", "local") and where and not (project + "/").startswith(where.rstrip("/") + "/"):
                 continue  # installed for another project
-            roots.append(pathlib.Path(str(e["installPath"])))
-    if not roots:
-        def mtime(q: pathlib.Path) -> float:
-            try:
-                return q.stat().st_mtime
-            except (OSError, RuntimeError):
-                return 0.0
-        cached = sorted((CLAUDE / "plugins" / "cache").glob(f"*/{glob.escape(plugin)}/*"), key=mtime, reverse=True)
-        roots = cached[:1]
-    return [r for r in dict.fromkeys(roots) if r.is_dir()]
+            root = pathlib.Path(str(e["installPath"]))
+            out.append((entry_name, root))
+            listed.add(str(_manifest(root).get("name") or ""))
+    # Plugins installed_plugins.json does not list: the newest version folder of each in the cache.
+    def mtime(q: pathlib.Path) -> float:
+        try:
+            return q.stat().st_mtime
+        except (OSError, RuntimeError):
+            return 0.0
+    try:
+        cached = sorted((CLAUDE / "plugins" / "cache").glob("*/*/*"), key=mtime, reverse=True)
+    except OSError:
+        cached = []
+    for root in cached:
+        if root.parent.name not in listed and root.is_dir():
+            listed.add(root.parent.name)
+            out.append((root.parent.name, root))
+    result = []
+    for entry_name, root in out:
+        if not root.is_dir():
+            continue
+        for n in {entry_name, str(_manifest(root).get("name") or entry_name)}:
+            result.append((n, root))
+    return result
+
+
+def _plugin_roots(plugin: str) -> list[pathlib.Path]:
+    """Installed folders of a plugin (the version Claude Code loads)."""
+    if not _valid(plugin):
+        return []
+    return list(dict.fromkeys(root for n, root in _installed() if n == plugin))
+
+
+def _sanitized(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "-", name)
+
+
+def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
+    """Whether a plugin may give the short name `skill` to one of its skills or commands: a file or folder of that
+    name (as Claude Code cleans names), a .md frontmatter name that is it or cannot be read, or the name in its
+    manifest. A plugin it cannot check in time counts as yes."""
+    if skill in (plugin, root.name) or skill in json.dumps(_manifest(root)):
+        return True
+    clean, seen = _sanitized(skill), 0
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for n in dirs + files:
+            seen += 1
+            if seen > MAX_ENTRIES or out_of_time():
+                return True
+            stem = n[:-3] if n.lower().endswith(".md") else n
+            if stem == skill or _sanitized(stem) == clean:
+                return True
+            if n.lower().endswith(".md") and _frontmatter_name(pathlib.Path(current) / n) in (skill, ANY_NAME):
+                return True
+    return False
+
+
+def _skill_md(folder: pathlib.Path) -> pathlib.Path | None:
+    """The folder's SKILL.md, in any case (Claude Code matches skill.md too)."""
+    if (folder / "SKILL.md").is_file():
+        return folder / "SKILL.md"
+    try:
+        for entry in folder.iterdir():
+            if entry.name.lower() == "skill.md" and entry.is_file():
+                return entry
+    except OSError:
+        pass
+    return None
 
 
 def _skills_in(base: pathlib.Path, skill: str, names: tuple[str, ...] = ()) -> list[tuple[pathlib.Path, str]]:
@@ -269,58 +330,60 @@ def _skills_in(base: pathlib.Path, skill: str, names: tuple[str, ...] = ()) -> l
     found = []
     wanted = (skill, *names)
     direct = base / skill  # the name is validated, so this stays in base even if it is a symlink
-    if (direct / "SKILL.md").is_file():
-        own = _frontmatter_name(direct / "SKILL.md")
+    md = _skill_md(direct)
+    if md:
+        own = _frontmatter_name(md)
         found.append((direct, "folder" if own is None or own in wanted else "any"))
     try:
-        candidates = sorted(base.glob("*/SKILL.md"))
+        candidates = sorted(base.iterdir())
     except OSError:
         candidates = []
-    for md in candidates:
-        if md.parent.name == skill or not md.is_file():
+    for folder in candidates:
+        if folder.name == skill:
+            continue
+        md = _skill_md(folder)
+        if not md:
             continue
         own = _frontmatter_name(md)
         if own in wanted:
-            found.append((md.parent, "alias"))
+            found.append((folder, "alias"))
         elif own == ANY_NAME:
-            found.append((md.parent, "any"))
+            found.append((folder, "any"))
     return found
 
 
-def _in_plugin(root: pathlib.Path, plugin: str, skill: str, sub: tuple[str, ...] = ()) -> list[tuple[pathlib.Path, str]]:
-    """What may answer to `skill` in one installed plugin: its skills (skills/ and any paths its manifest adds),
-    a single skill at its root (named after the plugin or its folder unless its frontmatter says otherwise), and
-    its commands (commands/<sub>/<skill>.md, and the manifest's command paths)."""
-    found: list[tuple[pathlib.Path, str]] = []
-    names = (f"{plugin}:{skill}",)
+def _commands_in(base: pathlib.Path, skill: str, sub: tuple[str, ...] = ()) -> list[tuple[pathlib.Path, str]]:
+    """User and project commands: commands/<sub>/<skill>.md, a folder commands/<sub>/<skill>/ with a SKILL.md,
+    and a command whose frontmatter name is `skill` or cannot be read. A command never ends the search: a
+    skill of that name wins over it."""
+    here = base.joinpath(*sub)
+    found = []
+    if (here / f"{skill}.md").is_file():
+        found.append((here / f"{skill}.md", "alias"))
+    if _skill_md(here / skill):
+        found.append((here / skill, "alias"))
     if not sub:
-        for base in [root / "skills", *_manifest_paths(root, "skills")]:
-            if (base / "SKILL.md").is_file():  # a path to one skill
-                own = _frontmatter_name(base / "SKILL.md")
-                if own in (skill, *names, ANY_NAME) or (own is None and base.name == skill):
-                    found.append((base, "folder" if own != ANY_NAME else "any"))
-            else:
-                found += _skills_in(base, skill, names)
-        if (root / "SKILL.md").is_file():
-            own = _frontmatter_name(root / "SKILL.md")
-            if own in (skill, *names) or (own is None and skill in (plugin, root.name, root.parent.name)):
-                found.append((root, "folder"))
+        try:
+            files = sorted(f for f in base.glob("*.md") if f.is_file() and f.stem != skill)
+        except OSError:
+            files = []
+        for f in files[:500]:
+            own = _frontmatter_name(f)
+            if own == skill:
+                found.append((f, "alias"))
             elif own == ANY_NAME:
-                found.append((root, "any"))
-    for base in [root / "commands", *_manifest_paths(root, "commands")]:
-        if base.is_file() and base.suffix == ".md" and not sub and base.stem == skill:
-            found.append((base, "folder"))
-        elif (base / pathlib.Path(*sub, f"{skill}.md")).is_file():
-            found.append((base / pathlib.Path(*sub, f"{skill}.md"), "folder"))
+                found.append((f, "any"))
     return found
 
 
 def skill_dirs(name: str) -> list[pathlib.Path]:
-    """Where Claude Code may load the skill or command `name` from: skill folders, or a command's .md file.
-    When several places may answer to the name and the docs do not say which one wins, all of them are returned,
-    so the prompt covers each. Order of the plain names: personal, project, .claude/commands, nested, synced;
-    plugin skills get the short name only when nothing else has it. Only a folder or file of that name ends
-    the search: a match by frontmatter name, or a name that cannot be read, is added and the search goes on."""
+    """Where Claude Code may load the skill or command `name` from: skill folders, a command's .md file, or a
+    whole plugin. When several places may answer to the name and the docs do not say which one wins, all of
+    them are returned, so the prompt covers each.
+    Plain names: personal, project, .claude/commands, nested, synced; plugins only when nothing else has it.
+    Only a skill folder of that name ends the search: a command, a match by frontmatter name, or a name that
+    cannot be read is added and the search goes on.
+    A plugin is always reviewed whole: its manifest and marketplace entry can give a name to any file in it."""
     name = name.strip().lstrip("/")
     prefix, _, skill = name.rpartition(":")
     if not _valid(skill):
@@ -335,10 +398,8 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
         tiers = [  # evaluated in order, only as far as needed
             lambda: _skills_in(CLAUDE / "skills", skill),
             lambda: [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill)],
-            # A command has the name, but a skill of that name wins over it: the search goes on.
-            lambda: [(f, "alias") for f in [CLAUDE / "commands" / f"{skill}.md",
-                                            *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)]
-                     if f.is_file()],
+            lambda: [d for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects)]
+                     for d in _commands_in(base, skill)],
             lambda: _nested_skill_dirs(skill),
             # A synced skill gives its short name up to a plugin skill (it keeps anthropic-skills:<name>).
             lambda: [(d, "any") for s in sorted((CLAUDE / "skills" / "synced").glob("*"))
@@ -351,24 +412,20 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
                 return paths()
         if any(how == "alias" for _, how in found):
             return paths()
-        # A plugin skill also answers to its short name when no other skill or command has it.
-        for root in sorted((CLAUDE / "plugins" / "cache").glob("*/*/*")):
-            if root.is_dir() and root in _plugin_roots(root.parent.name):
-                found += _in_plugin(root, root.parent.name, skill)
+        # A plugin skill or command also answers to its short name when nothing else has it.
+        found += [(root, "any") for n, root in _installed() if _plugin_may_answer(root, n, skill)]
         return paths()
     parts = prefix.replace(":", "/").split("/")
     if not all(_valid(x) for x in parts):
         return []
-    for root in _plugin_roots(parts[0]):  # plugin:skill, or plugin:sub:command
-        found += _in_plugin(root, parts[0], skill, tuple(parts[1:]))
+    found += [(root, "folder") for root in _plugin_roots(parts[0])]  # plugin:skill, plugin:sub:command
     if prefix == "anthropic-skills":
         found += [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill)]
     sub = pathlib.Path(*parts)
     for p in projects[:1]:
         found += _skills_in(p / sub / ".claude" / "skills", skill)  # nested: /apps/web:deploy
     for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects)]:
-        if (base / sub / f"{skill}.md").is_file():
-            found.append((base / sub / f"{skill}.md", "folder"))  # commands/frontend/component.md: /frontend:component
+        found += _commands_in(base, skill, tuple(parts))  # commands/frontend/component.md: /frontend:component
     return paths()
 
 
@@ -398,7 +455,7 @@ def _walk(target: pathlib.Path):
             continue
         seen.add(key)
         try:  # the skill's own SKILL.md first, so the entry cap never leaves it out
-            entries = sorted(current.iterdir(), key=lambda e: (not (current == target and e.name == "SKILL.md"), e))
+            entries = sorted(current.iterdir(), key=lambda e: (not (current == target and e.name.lower() == "skill.md"), e))
         except OSError:
             yield current, "unreadable"
             continue

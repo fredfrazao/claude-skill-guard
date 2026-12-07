@@ -37,7 +37,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    _plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    _frontmatter_name, _plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -178,6 +178,39 @@ def _source(target: pathlib.Path) -> str:
     return f"your skills ({_show(where, 60)})"
 
 
+def _is_plugin(target: pathlib.Path) -> bool:
+    if (target / ".claude-plugin").is_dir():
+        return True
+    try:
+        return len(target.resolve().relative_to((CLAUDE / "plugins" / "cache").resolve()).parts) == 3
+    except (ValueError, OSError, RuntimeError):
+        return False
+
+
+def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
+    """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
+    plugin, the skill or command of that name. None when it is not found."""
+    if target.is_file():
+        return target
+    if not _is_plugin(target):
+        return target / "SKILL.md"
+    skill = name.lstrip("/").rpartition(":")[2]
+    sub = name.lstrip("/").split(":")[1:-1]
+    for f in [target / "skills" / skill / "SKILL.md", target / "commands" / pathlib.Path(*sub, f"{skill}.md"),
+              target / "commands" / skill / "SKILL.md"]:
+        if f.is_file():
+            return f
+    if (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
+        return target / "SKILL.md"
+    try:
+        for md in sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/*.md")):
+            if _frontmatter_name(md) == skill:
+                return md
+    except OSError:
+        pass
+    return None
+
+
 def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
     try:
         path.relative_to(root)
@@ -257,7 +290,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
             continue
         files += 1
         _record(digest, "file", rel, h.digest())
-        if path.suffix.lower() in SCRIPT_SUFFIXES or os.access(path, os.X_OK):
+        if path.suffix.lower() in SCRIPT_SUFFIXES or head.startswith(b"#!") or os.access(path, os.X_OK):
             scripts.append(shown)
         if kind != "file":
             only_hashed.append(shown)
@@ -360,7 +393,8 @@ def diff(old: dict, new: dict, limit: int = 8) -> list[str]:
 
 
 def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | None) -> str:
-    fm = _frontmatter(targets[0] / "SKILL.md" if targets[0].is_dir() else targets[0])
+    described = next((d for d in (_described_by(t, name) for t in targets) if d), None)
+    fm = _frontmatter(described) if described else {}
     lines = [f"Skill guard: review '{_show(name)}' before Claude loads it."]
     hits = [h for t in targets for h in scan(t)[0]]
     old_sha = str(before.get("sha", "?")) if before else ""
@@ -372,6 +406,9 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         if isinstance(before.get("facts"), dict):
             lines += ["  " + d for d in diff(before["facts"], facts(info, hits))]
     lines.append(f"From: {_source(targets[0])}, {info['files']} file(s), sha256 {info['sha'][:12]}")
+    if any(_is_plugin(t) for t in targets):
+        lines.append("This covers the whole plugin: its manifest can give this name to any file in it."
+                     + ("" if described else " The skill's own file was not found."))
     if len(targets) > 1:
         lines.append(f"Also answers to this name: {_list([_source(t) for t in targets[1:]], 3)} (all reviewed here)")
     if fm.get("description"):

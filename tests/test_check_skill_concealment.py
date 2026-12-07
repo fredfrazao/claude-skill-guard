@@ -137,7 +137,8 @@ def test_symlinks(tmp_path: pathlib.Path) -> None:
     (plugin / "skills/a/ref.md").symlink_to(plugin / "shared/x.md")
     (plugin / "skills/a/out.md").symlink_to(outside)
     msg = json.loads(run(tmp_path, call("acme:a"))[1])["systemMessage"]
-    assert "ref.md:1" in msg and "Not scanned: out.md (symlink out of the skill)" in msg
+    # A plugin is reviewed whole, so the shared file is read on its own too.
+    assert "skills/a/ref.md:1" in msg and "Not scanned: skills/a/out.md (symlink out of the skill)" in msg
 
 
 def test_frontmatter_name_differs_from_folder(tmp_path: pathlib.Path) -> None:
@@ -288,7 +289,12 @@ def test_frontmatter_names_read_like_yaml(tmp_path) -> None:
         "name:\n\n  deploy\n": c.ANY_NAME,
         "name:\n# c\n  deploy\n": c.ANY_NAME,
         "name: a\n\n  b\n": c.ANY_NAME,
-        "name: deploy # comment\n": "deploy",
+        "name: deploy # comment\n": c.ANY_NAME,
+        "name: 1e3\n": c.ANY_NAME,
+        "name: True\n": c.ANY_NAME,
+        "name: '1e3'\n": "1e3",
+        "name: -21risk-automation\n": "-21risk-automation",
+        "name: 3d-art\n": "3d-art",
         "description: a\tb\nname: tabbed\n": "tabbed",
         "name:\tx\n": "x",
         "name: a: b\n": c.ANY_NAME,
@@ -300,7 +306,8 @@ def test_frontmatter_names_read_like_yaml(tmp_path) -> None:
     f.write_text("---\nname: x\n" + "a: b\n" * 20000)
     assert c._frontmatter_name(f) == c.ANY_NAME
     for text, want in {"--- \nname: spaced\n---\n": "spaced", "---\f\nname: ff\n---\n": "ff",
-                       "---\nname: deploy ---\n": "deploy", "---x\nname: no\n---\n": None,
+                       "---\nname: deploy ---\n": "deploy",
+                       "---\ufeff\nname: bom\n---\n": "bom", "---x\nname: no\n---\n": None,
                        "# t\n---\nname: late\n---\n": None}.items():
         f.write_text(text)
         assert c._frontmatter_name(f) == want, text

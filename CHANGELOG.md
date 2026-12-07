@@ -13,7 +13,9 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 - **Fix: a check that fails no longer lets a skill through.** The hooks set `onFailure: "block"`, stop reading after 4.5 seconds and still ask, and a state file that cannot be written no longer drops the prompt.
 - **Fix: the right skill is reviewed.** The plugin version comes from `installed_plugins.json`, and names with spaces or accents, frontmatter names, nested skills and `.claude/commands` are found.
 - A load command whose skill is not found is blocked. A plugin skill whose files are not found is asked about.
-- Plugin skills at the plugin's root, plugin commands, `plugin:folder:command` and the paths in `plugin.json` are found.
+- A plugin skill or command is reviewed with its whole plugin, `plugin.json` included, so its manifest cannot point the name at a file the prompt did not show.
+- Commands in folders (`.claude/commands/deploy/SKILL.md`) and commands renamed by their frontmatter are found.
+- A file that starts with `#!` is listed as a script.
 - When the frontmatter name is not written plainly, the skill is added to the prompt of any name it could have.
 - A symlink loop no longer stops the review.
 - `.DS_Store` files are hashed like any other file, so opening a skill folder in Finder can ask again.

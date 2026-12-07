@@ -257,6 +257,7 @@ and what was found.
 - The prompt only covers the Skill tool. A skill you type yourself (`/skill`) gets the warning and no prompt; its load commands still need a version you allowed, and the hooks in its frontmatter are not checked.
 - Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
 - The summary is a text match: "network" means a URL or `curl` appears in a file, not that the skill will call it.
+- A plugin's skills are reviewed with the whole plugin, so a change anywhere in it asks again.
 - Managed skills and skills added with `--add-dir` or `--plugin-dir` are not covered. They load without a prompt, and their load commands are blocked.
 - `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
 

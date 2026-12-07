@@ -9,6 +9,7 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 - The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read".
 - A skill with more than 10,000 files and folders, or more than 200 MB, is hashed only in part. The site may then show another SHA-256 than the plugin.
 - File names in the prompt are cleaned of control characters.
+- A script is a file with a script suffix, one that starts with `#!`, or one marked executable. The site cannot see the executable mark or symlinks, so for those skills it can show another result.
 
 ## Symlinks
 
@@ -24,9 +25,13 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 
 ## Finding the skill
 
-- For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache. The skill and command paths in its `plugin.json` are read too.
+- For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache.
+- A plugin skill or command is reviewed with its whole plugin, `plugin.json` included. Its manifest and marketplace entry can give a name to any file in it, so a smaller review could show the wrong file.
+- A change anywhere in a plugin therefore asks again for each of its skills.
+- A short name reaches a plugin when the name appears in its file names, its manifest or a frontmatter name.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
-- The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, an indented mapping, a name over several lines) may hide a name.
+- The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
+- So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.
 - A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
 - Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second and 8 levels down. Hidden folders, `node_modules`, virtual environments and symlinked folders are skipped.

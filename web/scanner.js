@@ -197,7 +197,7 @@
       var name = utf8(f.path);
       chunks.push(utf8("file\0" + name.length + "\0"), name, utf8("\0"),
                   new Uint8Array(await webcrypto.subtle.digest("SHA-256", f.bytes)));
-      if (SCRIPT.has(suffix(f.path))) scripts.push(shown);
+      if (SCRIPT.has(suffix(f.path)) || (f.bytes[0] === 35 && f.bytes[1] === 33)) scripts.push(shown);  // "#!"
       if (!accepts(f.path)) { onlyHashed.push(shown); continue; }
       var raw = f.bytes.subarray(0, P.maxFileBytes);
       scanned++;
