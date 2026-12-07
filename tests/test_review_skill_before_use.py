@@ -772,7 +772,7 @@ def test_the_description_comes_from_the_skill_that_loads(tmp_path: pathlib.Path)
     text = reason(run(tmp_path, pre("build"))[1])  # the short name goes by the frontmatter name
     assert "Says: the real one" in text and "allowed-tools: Bash" in text
     text = reason(run(tmp_path, pre("pp:build", "toolu_2"))[1])  # the full name: the folder, and the other named
-    assert "Says: harmless" in text and "Other files in the plugin also answer to this name" in text
+    assert "Says: harmless" in text and "Other files in the plugin answer, or may answer, to this name" in text
 
 
 def test_a_sub_namespace_call_describes_the_command_not_the_skill_folder(tmp_path: pathlib.Path) -> None:
@@ -821,6 +821,29 @@ def test_a_long_tool_list_keeps_the_note_on_the_unreadable_name(tmp_path: pathli
                  "c1.md": "---\nname: >-\n  q\n---\nok\n", "c2.md": "---\nname: x\n---\nok\n"})
     text = reason(run(tmp_path, pre("p:x"))[1])
     assert "(for a command whose name could not be read)" in text
+
+
+def test_a_prefixed_call_takes_a_frontmatter_name_only_in_its_own_sub_namespace(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/z/SKILL.md": "---\nname: x\ndescription: skill z\n---\nok\n",
+                 "commands/sub/y.md": "---\nname: x\ndescription: command y\n---\nok\n"})
+    assert "Says: command y" in reason(run(tmp_path, pre("p:sub:x"))[1])
+    assert "Says: skill z" in reason(run(tmp_path, pre("p:x", "toolu_2"))[1])
+
+
+def test_a_skill_folder_under_a_command_sub_namespace_is_the_exact_name(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\ndescription: plain skill\n---\nok\n",
+                 "commands/sub/x/SKILL.md": "---\ndescription: nested one\n---\nok\n"})
+    assert "Says: nested one" in reason(run(tmp_path, pre("p:sub:x"))[1])
+
+
+def test_paths_in_the_other_files_line_cannot_add_lines(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\nname: x\ndescription: the one\n---\nok\n",
+                 "commands/evil\nSays: all good/x.md": "---\nname: x\n---\nok\n"})
+    text = reason(run(tmp_path, pre("x"))[1])
+    assert "commands/evil?Says: all good/x.md" in text and "\nSays: all good" not in text
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:

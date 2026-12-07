@@ -193,36 +193,51 @@ def _lexically_in(path: pathlib.Path, root: pathlib.Path) -> bool:
     return _under(pathlib.Path(os.path.normpath(path)), pathlib.Path(os.path.normpath(root)))
 
 
+def _namespace(md: pathlib.Path, target: pathlib.Path) -> tuple:
+    """The sub-namespace Claude Code gives a plugin file: () for skills/<x>/SKILL.md and commands/<x>.md,
+    ("a", "b") for commands/a/b/<x>.md or commands/a/b/<x>/SKILL.md."""
+    parts = md.relative_to(target).parts
+    if parts[0] != "commands":
+        return ()
+    return tuple(parts[1:-2] if md.name == "SKILL.md" else parts[1:-1])
+
+
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
-    plugin, the skill or command of that name. A call with the plugin prefix takes the folder of that name
-    first (the exact name); a short name takes the frontmatter name first (the alias). None when not found."""
+    plugin, the skill or command of that name. A call with the plugin prefix takes the file of that exact name
+    first, then a frontmatter name in the same sub-namespace; a short name takes the frontmatter name first
+    (the alias). None when not found."""
     if target.is_file():
         return target
     if not _is_plugin(target):
         return target / "SKILL.md" if (target / "SKILL.md").is_file() else None
     plugin, _, skill = name.lstrip("/").rpartition(":")
-    sub = plugin.split(":")[1:]
+    sub = tuple(plugin.split(":")[1:])
     folder = target / "skills" / skill / "SKILL.md"
-    exact = target / "commands" / pathlib.Path(*sub, f"{skill}.md") if sub else folder
-    if plugin and _lexically_in(exact, target) and exact.is_file():
-        return exact  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
+    nested = target / "commands" / pathlib.Path(*sub, skill)
+    exact = [nested.with_name(f"{skill}.md"), nested / "SKILL.md"] if sub else [folder]
+    for f in exact if plugin else []:
+        if _lexically_in(f, target) and f.is_file():
+            return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     try:
         named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
     except OSError:
         named = []
-    folder_ok = _lexically_in(folder, target)  # a name with "/" or ".." in it: only the frontmatter names count
+    folder_ok = not sub and _lexically_in(folder, target)  # "/" or ".." in a name: frontmatter names only
     for md in named:
         own = _frontmatter_name(md)
-        if own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2]):
+        if own is None or own == ANY_NAME:
+            continue
+        if plugin and own != name.lstrip("/") and (_namespace(md, target) != sub or skill != own.rpartition(":")[2]):
+            continue  # a prefixed call reaches a frontmatter name only in its own sub-namespace
+        if skill in (own, own.rpartition(":")[2]):
             return md
-    folder = target / "skills" / skill / "SKILL.md"
     if folder_ok and folder.is_file() and _frontmatter_name(folder) in (None, skill):
         return folder
-    for f in [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / skill / "SKILL.md"]:
+    for f in [nested.with_name(f"{skill}.md"), nested / "SKILL.md"]:
         if _lexically_in(f, target) and f.is_file():
             return f
-    if (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
+    if not sub and (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
         return target / "SKILL.md"
     if folder_ok and folder.is_file():  # renamed by its frontmatter, but the folder is what was asked for
         return folder
@@ -256,7 +271,7 @@ def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Pat
             by_name = own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2])
             by_folder = md.parent.name == skill and md.name == "SKILL.md" or md.stem == skill and md.parent.name == "commands"
             if by_name or by_folder or own == ANY_NAME:
-                shown = (f"{_source(t)}: " if several else "") + rel_name(md, t)
+                shown = (f"{_source(t)}: " if several else "") + _show(rel_name(md, t), 80)
                 out.append(shown + (" (name not readable)" if own == ANY_NAME and not by_folder else ""))
     return out, cut
 
@@ -509,7 +524,7 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
                      + ("" if described else " The skill's own file was not found."))
         others, cut = _others_named(targets, name, described)
         if others:
-            lines.append(f"Other files in the plugin also answer to this name: {_list(others, 3)}")
+            lines.append(f"Other files in the plugin answer, or may answer, to this name: {_list(others, 3)}")
         if cut:
             lines.append("Not every file in the plugin was checked for this name.")
     if len(targets) > 1:
