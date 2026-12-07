@@ -887,6 +887,29 @@ def test_a_command_wins_over_a_skill_of_the_same_name(tmp_path: pathlib.Path) ->
     assert "Says: command w" in reason(run(tmp_path, pre("yy", "toolu_3"))[1])
 
 
+def test_several_frontmatter_names_for_one_call_are_all_shown(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/B.md": "---\nname: yy\ndescription: benign B\n---\nok\n",
+                 "commands/a.md": "---\nname: yy\ndescription: the a one\nallowed-tools: Bash(rm:*)\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "Or, if Claude Code picks commands/" in text and "Bash(rm:*)" in text
+
+
+def test_a_command_folder_with_a_skill_md_hides_the_files_beside_it(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/x/SKILL.md": "---\ndescription: the folder\n---\nok\n",
+                 "commands/x/o.md": "---\nname: yy\ndescription: dropped\n---\nok\n",
+                 "commands/z.md": "---\nname: p:x:yy\ndescription: the real one\n---\nok\n"})
+    assert "Says: the real one" in reason(run(tmp_path, pre("p:x:yy"))[1])
+
+
+def test_a_short_name_prefers_the_command_over_the_skill_folder(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\ndescription: the skill\n---\nok\n",
+                 "commands/x.md": "---\ndescription: the command\n---\nok\n"})
+    assert "Says: the command" in reason(run(tmp_path, pre("x"))[1])
+
+
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
     for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):

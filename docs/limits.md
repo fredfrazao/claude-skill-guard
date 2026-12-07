@@ -37,6 +37,7 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 - A marketplace entry can set a command's allowed tools from outside the plugin folder. The prompt shows only what `plugin.json` sets, including tools set for a command whose name it cannot read.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
 - Inside a plugin, the prompt also names the other files that answer to the name, or whose name it cannot read.
+- When several files of a plugin take the same name in their frontmatter, the prompt shows what each one says and the tools it allows. Claude Code sorts them in a way the guard does not repeat.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.
