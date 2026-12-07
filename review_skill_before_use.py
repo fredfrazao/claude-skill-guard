@@ -50,6 +50,16 @@ SIGNALS = [
                            r"fetch\(|nc\s+-|scp|rsync)\b|https?://", re.I)),
     ("installs software", re.compile(r"\b(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|cargo|gem|go)\s+(?:install|add|get)\b"
                                      r"|\bnpx\s|\buvx\s|\|\s*(?:ba|z)?sh\b", re.I)),
+    # A download run straight away: `curl … | sh` (also across `\` line breaks and further pipes),
+    # `sh -c "$(curl …)"`, `bash <(curl …)`, `iwr … | iex`, `iex (iwr …)`. A pipe into python/node
+    # counts only when it runs stdin (`| python3`, `| python3 -`), not `| python3 -m json.tool`.
+    ("pipes a download into a shell", re.compile(
+        r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?:[^\n;]|\\\n)*?\|[ \t]*"
+        r"(?:sudo[ \t]+(?:-\S+[ \t]+)*)?(?:(?:ba|z|da|k)?sh\b|iex\b|Invoke-Expression\b"
+        r"|(?:python3?|node|perl|ruby)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#])))"
+        r"|\b(?:ba|z|da|k)?sh[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*(?:curl|wget)\b"
+        r"|\b(?:iex|Invoke-Expression)[ \t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
+        r"|New-Object[ \t]+(?:System\.)?Net\.WebClient)\b", re.I)),
     ("reads credentials", re.compile(r"~/\.(?:ssh|aws|kube|netrc|config/gh)|\.env\b|credentials|keychain|"
                                      r"api[_-]?key|secret|token|password", re.I)),
     ("deletes or overwrites", re.compile(r"\brm\s+-[a-z]*[rf]|\bshutil\.rmtree\b|\bgit\s+(?:reset\s+--hard|push\s+--force|clean\s+-f)"

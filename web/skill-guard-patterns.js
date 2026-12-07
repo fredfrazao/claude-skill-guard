@@ -40,6 +40,11 @@
       "flags": "i"
     },
     {
+      "label": "pipes a download into a shell",
+      "source": "\\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\\b(?:[^\\n;]|\\\\\\n)*?\\|[ \\t]*(?:sudo[ \\t]+(?:-\\S+[ \\t]+)*)?(?:(?:ba|z|da|k)?sh\\b|iex\\b|Invoke-Expression\\b|(?:python3?|node|perl|ruby)(?:[ \\t]+-(?![\\w-]))?(?=[ \\t]*(?:\\r?\\n|$|[;&|)#])))|\\b(?:ba|z|da|k)?sh[ \\t]+(?:-c[ \\t]+)?[\\\"']?(?:\\$\\(|<\\(|`)[ \\t]*(?:curl|wget)\\b|\\b(?:iex|Invoke-Expression)[ \\t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object[ \\t]+(?:System\\.)?Net\\.WebClient)\\b",
+      "flags": "i"
+    },
+    {
       "label": "reads credentials",
       "source": "~/\\.(?:ssh|aws|kube|netrc|config/gh)|\\.env\\b|credentials|keychain|api[_-]?key|secret|token|password",
       "flags": "i"
