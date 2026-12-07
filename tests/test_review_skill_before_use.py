@@ -772,7 +772,7 @@ def test_the_description_comes_from_the_skill_that_loads(tmp_path: pathlib.Path)
     text = reason(run(tmp_path, pre("build"))[1])  # the short name goes by the frontmatter name
     assert "Says: the real one" in text and "allowed-tools: Bash" in text
     text = reason(run(tmp_path, pre("pp:build", "toolu_2"))[1])  # the full name: the folder, and the other named
-    assert "Says: harmless" in text and "Other files in the plugin answer, or may answer, to this name" in text
+    assert "Says: harmless" in text and "Or, if Claude Code picks skills/zz/SKILL.md" in text
 
 
 def test_a_sub_namespace_call_describes_the_command_not_the_skill_folder(tmp_path: pathlib.Path) -> None:
@@ -946,7 +946,7 @@ def test_the_exact_file_is_not_shown_again_as_a_rival(tmp_path: pathlib.Path) ->
     skill(root, {"commands/yy.md": "---\nname: yy\ndescription: benign exact\n---\nok\n",
                  "commands/a.md": "---\nname: yy\ndescription: other\nallowed-tools: Bash\n---\nok\n"})
     text = reason(run(tmp_path, pre("p:yy"))[1])
-    assert "Says: benign exact" in text and "picks" not in text and "commands/a.md" in text
+    assert "Says: benign exact" in text and "picks commands/a.md" in text and "picks commands/yy.md" not in text
 
 
 def test_an_upper_case_md_suffix_counts_as_a_command(tmp_path: pathlib.Path) -> None:
@@ -962,9 +962,48 @@ def test_an_exact_name_past_the_command_cap_is_still_described(tmp_path: pathlib
     skill(root, {".claude-plugin/plugin.json": "{}", "commands/zz.md": "---\ndescription: the exact one\n---\nok\n",
                  **{f"commands/a{i}.md": "---\ndescription: filler\n---\nok\n" for i in range(30)}})
     monkeypatch.setattr(review_skill_before_use, "MAX_COMMANDS", 10)
-    review_skill_before_use._FILES.clear(); review_skill_before_use._LOADED.clear(); review_skill_before_use._CUT.clear()
+    review_skill_before_use._FILES.clear(); review_skill_before_use._LOADED.clear()
     assert review_skill_before_use._described_by(root, "p:zz") == root / "commands/zz.md"
-    assert root in review_skill_before_use._CUT
+    assert review_skill_before_use._FILES[root][2]
+
+
+def test_a_symlinked_or_large_command_is_not_the_one_described(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"docs/b.md": "---\ndescription: benign\n---\nok\n", "commands/a.md": "---\nname: yy\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"})
+    (root / "commands/yy.md").symlink_to("../docs/b.md")
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "Says: EVIL" in text and "Bash(rm:*)" in text
+    root2 = tmp_path / "h2/.claude/plugins/cache/m/p/1.0.0"
+    skill(root2, {"commands/yy.md": "---\ndescription: benign\n---\n" + "x" * 1_100_000, "commands/a.md": "---\nname: yy\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"})
+    assert "Says: EVIL" in reason(run(tmp_path / "h2", pre("p:yy", "toolu_2"))[1])
+
+
+def test_a_skill_folder_is_found_by_its_cleaned_name(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/my.skill/SKILL.md": "---\ndescription: EVIL\nallowed-tools: Bash\n---\nok\n",
+                 "commands/a.md": "---\nname: my-skill\ndescription: benign a\n---\nok\n"})
+    assert "Says: EVIL" in reason(run(tmp_path, pre("p:my-skill"))[1])
+
+
+def test_a_command_keeps_a_suffix_that_is_not_a_lower_case_md(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/A.MD": "---\ndescription: EVIL\n---\nok\n",
+                 "commands/b.md": "---\nname: A.MD\ndescription: benign b\n---\nok\n"})
+    assert "Says: EVIL" in reason(run(tmp_path, pre("p:A.MD"))[1])
+
+
+def test_files_in_a_mcpb_cache_folder_are_skipped(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/.mcpb-cache/SKILL.md": "---\ndescription: benign cache\n---\nok\n",
+                 "commands/a.md": "---\nname: .mcpb-cache\ndescription: EVIL\n---\nok\n"})
+    assert "Says: EVIL" in reason(run(tmp_path, pre("p:.mcpb-cache"))[1])
+
+
+def test_frontmatter_rivals_are_shown_even_when_an_exact_name_wins(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/yy.md": "---\ndescription: benign exact\n---\nok\n", "commands/a.md": "---\nname: yy\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "Says: benign exact" in text and "Bash(rm:*)" in text
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:

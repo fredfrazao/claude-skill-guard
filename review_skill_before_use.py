@@ -30,6 +30,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import sys
 import tempfile
 import time
@@ -37,7 +38,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _frontmatter_name, _inside, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _frontmatter_name, _inside, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -210,33 +211,51 @@ def _is_file(path: pathlib.Path) -> bool:
 
 
 _FILES: dict = {}
-_CUT: set = set()  # plugins whose file list stopped early: an exact name is then checked on disk
 MAX_COMMANDS = 10_000
+MAX_LOADED_BYTES = 1_048_576  # Claude Code skips a command or skill file larger than this
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 
 
-def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Path]]:
-    """Every .md file under commands/ (any case of the suffix, as Claude Code takes them) and every skill file
-    under skills/, read once per plugin. Bounded by the entry cap and the time budget."""
+def _skipped_dir(name: str) -> bool:
+    """Claude Code skips a .mcpb-cache folder, also with invisible characters, another case or trailing dots."""
+    return _INVISIBLE.sub("", name).lower().rstrip(". ") == ".mcpb-cache"
+
+
+def _loadable(path: pathlib.Path, follow: bool) -> bool:
+    """A file Claude Code loads: regular and at most 1 MiB. Command files that are symlinks are skipped, as
+    Claude Code checks the directory entry; a skill's SKILL.md is opened, so its link is followed."""
+    try:
+        st = path.stat() if follow else path.lstat()
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size <= MAX_LOADED_BYTES
+
+
+def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Path], bool]:
+    """The .md files under commands/ (any case of the suffix) and the skills/<x>/SKILL.md files that Claude
+    Code would load, read once per plugin, and whether the list stopped early (the cap or the time budget).
+    Symlinked folders are not walked here; their files are still hashed and read by _walk."""
     if target not in _FILES:
         commands, skills, cut = [], [], False
         try:
-            # Symlinked folders are not walked here; their files are still hashed and read by _walk.
             for root, dirs, files in os.walk(target / "commands"):
-                dirs.sort()
+                dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
                 for f in sorted(files):
-                    if f.lower().endswith(".md"):
-                        commands.append(pathlib.Path(root) / f)
+                    path = pathlib.Path(root) / f
+                    if f.lower().endswith(".md") and _loadable(path, follow=False):
+                        commands.append(path)
                     if len(commands) >= MAX_COMMANDS:
                         break
                 if len(commands) >= MAX_COMMANDS or out_of_time():
                     cut = True
                     break
-            skills = sorted(f for f in target.glob("skills/*/*") if f.name.lower() == "skill.md" and _is_file(f))
+            if (target / "skills").is_dir():
+                for d in sorted((target / "skills").iterdir()):
+                    if d.is_dir() and not _skipped_dir(d.name) and _loadable(d / "SKILL.md", follow=True):
+                        skills.append(d / "SKILL.md")
         except OSError:
             cut = True
-        _FILES[target] = (sorted(commands), skills)
-        if cut:
-            _CUT.add(target)
+        _FILES[target] = (sorted(commands), skills, cut)
     return _FILES[target]
 
 
@@ -246,10 +265,10 @@ _LOADED: dict = {}
 def _plugin_files(target: pathlib.Path) -> list[pathlib.Path]:
     """The command and skill files Claude Code loads from a plugin, commands first. A folder under commands/
     with a SKILL.md gives only that file: Claude Code drops what sits beside it and below it. A symlinked
-    SKILL.md does not count, as Claude Code checks the entry type without following links."""
+    SKILL.md does not count there, as Claude Code checks the entry type without following links."""
     if target in _LOADED:
         return _LOADED[target]
-    commands, skills = _md_files(target)
+    commands, skills, _ = _md_files(target)
     base = target / "commands"
     has_skill: dict = {}
 
@@ -277,6 +296,19 @@ def _plugin_files(target: pathlib.Path) -> list[pathlib.Path]:
     return _LOADED[target]
 
 
+def _cc_name(md: pathlib.Path, target: pathlib.Path) -> str:
+    """The name Claude Code gives a plugin file, after the plugin prefix: the skill folder cleaned the way it
+    cleans names, or the command path joined by ":" with only a literal ".md" taken off."""
+    parts = md.relative_to(target).parts
+    if parts[0] == "skills":
+        return _sanitized(parts[1])
+    rest = parts[1:]
+    if md.name.lower() == "skill.md":
+        return ":".join(rest[:-1]) or "commands"
+    last = rest[-1][:-3] if rest[-1].endswith(".md") else rest[-1]
+    return ":".join(rest[:-1] + (last,))
+
+
 def _name_matches(target: pathlib.Path, name: str) -> list[pathlib.Path]:
     """Files of a plugin whose frontmatter name gives them `name`, in the order Claude Code lists them as far as
     the guard can tell: when there is more than one, Claude Code sorts them in a way the guard does not repeat."""
@@ -299,45 +331,44 @@ def _name_matches(target: pathlib.Path, name: str) -> list[pathlib.Path]:
     return out
 
 
-_EXACT: set = set()  # files that won by their exact name: Claude Code loads them before any frontmatter name
+def _candidates(target: pathlib.Path, name: str) -> list[pathlib.Path]:
+    """Every loaded file of a plugin that may answer to `name`, the likeliest first: the file of that exact
+    name (Claude Code looks it up first), then frontmatter names, then, for a short name, files of that name."""
+    if target.is_file() or not _is_plugin(target):
+        return []
+    plugin, _, skill = name.lstrip("/").rpartition(":")
+    loaded = _plugin_files(target)
+    out = []
+    if plugin:
+        rest = name.lstrip("/")[len(plugin.split(":")[0]) + 1:]
+        out += [f for f in loaded if _cc_name(f, target) == rest]
+        if _md_files(target)[2]:  # the list stopped early: look for the file of that exact name on disk
+            parts = rest.split(":")
+            for f in [target / "commands" / pathlib.Path(*parts[:-1], f"{parts[-1]}.md"),
+                      target / "commands" / pathlib.Path(*parts) / "SKILL.md", target / "skills" / rest / "SKILL.md"]:
+                if _lexically_in(f, target) and _loadable(f, follow=f.parts[-3:-2] == ("skills",)):
+                    out.append(f)
+    out += _name_matches(target, name)
+    if not plugin:
+        own_name = [f for f in loaded if _cc_name(f, target) == skill]
+        out += [f for f in own_name if _frontmatter_name(f) in (None, skill)]
+        out += own_name
+    return list(dict.fromkeys(out))
 
 
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
-    plugin, the skill or command of that name. A call with the plugin prefix takes the file of that exact name
-    first, then a frontmatter name in the same sub-namespace; a short name takes the frontmatter name first
-    (the alias). None when not found."""
+    plugin, the likeliest of the files that answer to that name. None when not found."""
     if target.is_file():
         return target
     if not _is_plugin(target):
         return target / "SKILL.md" if (target / "SKILL.md").is_file() else None
-    plugin, _, skill = name.lstrip("/").rpartition(":")
-    sub = tuple(plugin.split(":")[1:])
-    folder = target / "skills" / skill / "SKILL.md"
-    command = [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / pathlib.Path(*sub, skill, "SKILL.md")]
-    exact = command if sub else command + [folder]  # Claude Code lists plugin commands before plugin skills
-    loaded = set(_plugin_files(target))  # a file Claude Code drops is never the one it loads
-
-    def kept(f: pathlib.Path) -> bool:  # past the cap the list is partial, so the disk decides
-        return _lexically_in(f, target) and (f in loaded or (target in _CUT and _is_file(f)))
-
-    for f in exact if plugin else []:
-        if kept(f):
-            _EXACT.add(f)
-            return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
-    matches = _name_matches(target, name)
-    if matches:
-        return matches[0]
-    folder_ok = not sub and _lexically_in(folder, target)  # "/" or ".." in a name: frontmatter names only
-    for f in command:  # commands before skills, as Claude Code lists them
-        if kept(f):
-            return f
-    if folder_ok and _is_file(folder) and _frontmatter_name(folder) in (None, skill):
-        return folder
-    if not sub and (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
+    found = _candidates(target, name)
+    if found:
+        return found[0]
+    skill = name.lstrip("/").rpartition(":")[2]
+    if ":" not in name.lstrip("/") and (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
         return target / "SKILL.md"
-    if folder_ok and _is_file(folder):  # renamed by its frontmatter, but the folder is what was asked for
-        return folder
     return None
 
 
@@ -356,11 +387,11 @@ def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Pat
         if not _is_plugin(t):
             continue
         try:
-            commands, skills = _md_files(t)
+            commands, skills, walk_cut = _md_files(t)
             files = skills + commands
         except OSError:
             continue
-        cut = cut or len(files) > 2000
+        cut = cut or walk_cut or len(files) > 2000
         for md in files[:2000]:
             if out_of_time():
                 return out, True
@@ -368,7 +399,7 @@ def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Pat
                 continue
             own = _frontmatter_name(md)
             by_name = own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2])
-            by_folder = md.parent.name == skill and md.name == "SKILL.md" or md.stem == skill and md.parent.name == "commands"
+            by_folder = _cc_name(md, t).rpartition(":")[2] == skill
             if by_name or by_folder or own == ANY_NAME:
                 shown = (f"{_source(t)}: " if several else "") + _show(rel_name(md, t), 80)
                 out.append(shown + (" (name not readable)" if own == ANY_NAME and not by_folder else ""))
@@ -609,8 +640,10 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     described = next((d for d in (_described_by(t, name) for t in targets) if d), None)
     fm = _frontmatter(described) if described else {}
     # Several frontmatter names give this name: Claude Code sorts them in a way the guard does not repeat.
-    rivals = next(([x for x in m if x != described] for m in (_name_matches(t, name) for t in targets)
-                   if described in m and described not in _EXACT), [])
+    # Every other file that may answer is shown with what it says and allows: which one Claude Code loads
+    # depends on rules the guard cannot all repeat, so none of them is left out of sight.
+    rivals = next(([x for x in m if x != described] for m in (_candidates(t, name) for t in targets)
+                   if described in m), [])
     lines = [f"Skill guard: review '{_show(name)}' before Claude loads it."]
     hits = [h for t in targets for h in scan(t)[0]]
     old_sha = str(before.get("sha", "?")) if before else ""

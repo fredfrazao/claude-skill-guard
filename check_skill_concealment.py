@@ -23,6 +23,7 @@ from __future__ import annotations  # also runs on the python3 3.9 that ships wi
 import bisect
 import collections
 import json
+import errno
 import os
 import pathlib
 import re
@@ -92,9 +93,15 @@ def decode(raw: bytes) -> str:
 def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
-        return True
     except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop before Python 3.13
         return False
+    try:  # from Python 3.13 a loop resolves without an error, so ask the file system
+        os.stat(path)
+    except OSError as exc:
+        return exc.errno != errno.ELOOP
+    except ValueError:
+        pass
+    return True
 
 
 ANY_NAME = "\0any"  # a name the guard cannot read for sure: it may be any name
