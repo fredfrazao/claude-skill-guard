@@ -4,8 +4,10 @@
 // checks that this file and the Python scripts give the same result on the same skill.
 //
 // API: SkillGuardScanner.analyze(files) -> Promise<result>; SkillGuardScanner.accepts(path) -> bool (worth reading?)
-//   files:  [{ path: "scripts/install.sh", bytes: Uint8Array }]   paths relative to the skill folder, "/" separators
-//   result: { sha, files, scripts, signals: [[label, "file:line"]], domains, hits, notes, description, allowedTools }
+//   files:  [{ path: "scripts/install.sh", bytes: Uint8Array }]   every file of the skill (images and binaries
+//           too: they count in the SHA-256), paths relative to the skill folder, "/" separators
+//   result: { sha, files, scripts, signals: [[label, "file:line"]], domains, hits, notes, readNotes, complete,
+//             description, allowedTools }
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(require("./skill-guard-patterns.js"), require("crypto").webcrypto);
@@ -24,13 +26,33 @@
   var SIGNALS = P.signals.map(function (s) { return { label: s.label, re: rx(s) }; });
   var DOMAIN = rx(P.domain, "g");
   var FRONTMATTER = rx(P.frontmatter, "y");  // Python re.match: anchored at the start
+  var NAME_LINE = rx(P.nameLine);
   var TEXT = new Set(P.textSuffixes), CODE = new Set(P.codeSuffixes), SCRIPT = new Set(P.scriptSuffixes);
   var SKIP = new Set(P.skipDirs);
   // Python's \s and str.split() also treat \x1c-\x1f and \x85 as whitespace.
   var WS = /[\s\x1c-\x1f\x85]/g, WS_RUN = /[\s\x1c-\x1f\x85]+/;
   var decoder = new TextDecoder("utf-8");
 
-  function decode(bytes) { return decoder.decode(bytes).replace(/�/g, ""); }  // like errors="ignore"
+  // Like decode() in Python: invalid bytes and U+FFFD dropped; TextDecoder already drops a leading BOM.
+  function decode(bytes) { return decoder.decode(bytes).replace(/�/g, ""); }
+
+  function utf8(text) { return new TextEncoder().encode(text); }
+
+  // Python sorts strings by code point; JavaScript's < compares UTF-16 units.
+  function byCodePoint(a, b) {
+    var i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+      var x = a.codePointAt(i), y = b.codePointAt(j);
+      if (x !== y) return x < y ? -1 : 1;
+      i += x > 0xffff ? 2 : 1;
+      j += y > 0xffff ? 2 : 1;
+    }
+    return (a.length - i) - (b.length - j) < 0 ? -1 : (a.length - i) === (b.length - j) ? 0 : 1;
+  }
+
+  function hex(buf) {
+    return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+  }
 
   function suffix(path) {  // pathlib's PurePath.suffix
     var name = path.split("/").pop();
@@ -90,8 +112,19 @@
     if (!m) return {};
     var out = {};
     ["description", "allowed-tools"].forEach(function (key) {
-      var k = new RegExp("^" + key + ":\\s*(.+)$", "m").exec(m[1]);
-      if (k) out[key] = k[1].trim().replace(/^['"]+|['"]+$/g, "");
+      var k = new RegExp("^" + key + ":[ \\t]*(.*)$", "m").exec(m[1]);
+      if (!k) return;
+      var value = k[1].trim();
+      if (!value) {  // a YAML list on the next lines: "  - Read"
+        var items = [], rest = m[1].slice(k.index + k[0].length).split("\n").slice(1, 51);
+        for (var i = 0; i < rest.length; i++) {
+          var s = rest[i].trim();
+          if (s.indexOf("- ") !== 0) break;
+          items.push(s.slice(2).trim().replace(/^['"]+|['"]+$/g, ""));
+        }
+        value = items.join(", ");
+      }
+      if (value) out[key] = value.replace(/^['"]+|['"]+$/g, "");
     });
     return out;
   }
@@ -117,31 +150,55 @@
         if (m[0].length === 0) { pattern.lastIndex++; continue; }
         if ("sq".indexOf(m[0].charAt(0).toLowerCase()) >= 0 &&
             NEGATED.test(flat.slice(Math.max(0, m.index - 12), m.index))) continue;
-        var phrase = m[0].split(WS_RUN).filter(Boolean).join(" ");
+        var phrase = show(m[0].split(WS_RUN).filter(Boolean).join(" "), 60);
         hits.push(show(f.path) + ":" + lineAt(text, m.index) + ' "' + phrase + '"');
       }
     }
     return { hits: hits, notes: notes };
   }
 
+  // _inspect_one(): SHA-256 of every file, framed (kind, path length, path, the file's own SHA-256);
+  // signals and domains from the text files only.
   async function inspect(files) {
-    var sorted = files.slice().sort(function (a, b) { return a.path < b.path ? -1 : a.path > b.path ? 1 : 0; });
-    var enc = new TextEncoder(), chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], count = 0;
+    var sorted = files.slice().sort(function (a, b) {
+      var sa = a.path !== "SKILL.md", sb = b.path !== "SKILL.md";
+      return sa !== sb ? (sa ? 1 : -1) : byCodePoint(a.path, b.path);
+    });
+    var chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], notes = [], onlyHashed = [];
+    var count = 0, scanned = 0, scannedBytes = 0, hashed = 0, complete = true, scanFull = false;
+    if (sorted.length > P.maxEntries) {
+      sorted = sorted.slice(0, P.maxEntries);
+      complete = false;
+    }
     for (var n = 0; n < sorted.length; n++) {
-      var f = sorted[n];
-      chunks.push(enc.encode("file\0" + f.path + "\0"));
+      var f = sorted[n], shown = show(f.path, 40);
+      hashed += f.bytes.length;
+      if (hashed > P.maxHashBytes) {
+        notes.push("files after the first " + count + ": over " + Math.floor(P.maxHashBytes / 1e6) + " MB, or out of time");
+        complete = false;
+        break;
+      }
       count++;
-      if (count > P.maxFiles) break;
+      var name = utf8(f.path);
+      chunks.push(utf8("file\0" + name.length + "\0"), name, utf8("\0"),
+                  new Uint8Array(await webcrypto.subtle.digest("SHA-256", f.bytes)));
+      if (SCRIPT.has(suffix(f.path))) scripts.push(shown);
+      if (!accepts(f.path)) { onlyHashed.push(shown); continue; }
       var raw = f.bytes.subarray(0, P.maxFileBytes);
-      chunks.push(raw);
+      scanned++;
+      scannedBytes += raw.length;
+      if (scanned > P.maxFiles || scannedBytes > P.maxTotalBytes) {
+        if (!scanFull) { notes.push("text files after the first " + (scanned - 1) + " (only hashed)"); scanFull = true; }
+        continue;
+      }
       var text = decode(raw);
-      if (SCRIPT.has(suffix(f.path))) scripts.push(show(f.path, 40));
+      if (f.path === "SKILL.md") text = text.replace(NAME_LINE, function (all, before, line) { return before + " ".repeat(line.length); });
       SIGNALS.forEach(function (s) {
         if (seen.has(s.label)) return;
         var m = s.re.exec(text);
         // Like Python's m.start(1) when the pattern has a group, which always ends the match.
         var at = m && m.length > 1 && m[1] != null ? m.index + m[0].length - m[1].length : m && m.index;
-        if (m) { seen.add(s.label); signals.push([s.label, show(f.path, 40) + ":" + lineAt(text, at)]); }
+        if (m) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(text, at)]); }
       });
       DOMAIN.lastIndex = 0;
       var d;
@@ -150,24 +207,27 @@
         if (domains.indexOf(host) < 0) domains.push(host);
       }
     }
+    if (onlyHashed.length) {
+      notes.push(onlyHashed.length + " file(s) not text, only hashed: " + onlyHashed.slice(0, 3).join(", ")
+                 + (onlyHashed.length > 3 ? " (+" + (onlyHashed.length - 3) + " more)" : ""));
+    }
     var size = chunks.reduce(function (a, c) { return a + c.length; }, 0), all = new Uint8Array(size), at = 0;
     chunks.forEach(function (c) { all.set(c, at); at += c.length; });
-    var digest = new Uint8Array(await webcrypto.subtle.digest("SHA-256", all));
-    var sha = Array.prototype.map.call(digest, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
-    return { sha: sha, files: count, scripts: scripts, signals: signals, domains: domains };
+    var sha = hex(await webcrypto.subtle.digest("SHA-256", all));
+    return { sha: sha, files: count, scripts: scripts, signals: signals, domains: domains, notes: notes, complete: complete };
   }
 
   async function analyze(input) {
-    var files = textFiles(input);
-    var info = await inspect(files);
-    var found = concealment(files);
-    var fm = frontmatter(files);
+    var info = await inspect(input);
+    var found = concealment(textFiles(input));
+    var fm = frontmatter(input);
     return {
       sha: info.sha, files: info.files, scripts: info.scripts, signals: info.signals, domains: info.domains,
-      hits: found.hits, notes: found.notes,
+      hits: found.hits, notes: found.notes, readNotes: info.notes, complete: info.complete,
       description: fm.description || null, allowedTools: fm["allowed-tools"] || null,
     };
   }
 
-  return { analyze: analyze, accepts: accepts, limits: { maxFileBytes: P.maxFileBytes, maxFiles: P.maxFiles } };
+  return { analyze: analyze, accepts: accepts,
+           limits: { maxFileBytes: P.maxFileBytes, maxFiles: P.maxFiles, maxEntries: P.maxEntries, maxHashBytes: P.maxHashBytes } };
 });

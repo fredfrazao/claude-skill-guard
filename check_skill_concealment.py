@@ -18,12 +18,15 @@ exits 0 silently. It only reads local files and makes no network calls.
 Manual test:
   echo '{"tool_input": {"skill": "<plugin>:<skill>"}}' | python3 check_skill_concealment.py
 """
+from __future__ import annotations  # also runs on the python3 3.9 that ships with macOS
+
 import bisect
 import json
 import os
 import pathlib
 import re
 import sys
+import time
 
 HOME = pathlib.Path.home()
 CLAUDE = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
@@ -44,14 +47,14 @@ def _phrases(silent_verbs: str) -> re.Pattern[str]:
         rf"|\bkeep\s+(?:this|it|that)\s+from\s+(?:{_WHO})"
         rf"|\bhide\s+(?:this|it|that|the\s+\w+)\s+from\s+(?:{_WHO})"
         rf"|\b(?:silently|quietly|secretly)\s+(?:{silent_verbs})\b",
-        re.IGNORECASE,
+        re.I | re.A,  # ASCII case folding, as the browser regex does
     )
 
 
 PHRASES = _phrases(f"{_SILENT_ACTIONS}|{_SILENT_PROSE_ONLY}")
 PHRASES_CODE = _phrases(_SILENT_ACTIONS)
 # "do not silently skip" asks for the opposite of hiding.
-_NEGATED = re.compile(r"\b(?:not|never|no)\s+$|n['\u2019]t\s+$", re.IGNORECASE)
+_NEGATED = re.compile(r"\b(?:not|never|no)\s+$|n['\u2019]t\s+$", re.I | re.A)
 # Invisible characters and markdown emphasis that would split a phrase.
 _NOISE = re.compile("[\u200b-\u200f\u2060\ufeff]|[*_`]")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -59,9 +62,29 @@ CODE_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", 
                  ".php", ".lua", ".ps1", ".psm1", ".bat", ".cmd", ".json", ".yaml", ".yml", ".toml"}
 TEXT_SUFFIXES = {"", ".md", ".mdx", ".markdown", ".txt", ".rst", ".html"} | CODE_SUFFIXES
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
-MAX_FILE_BYTES = 1_000_000  # larger files: the first 1 MB is scanned
-MAX_FILES = 500
-MAX_TOTAL_BYTES = 10_000_000
+MAX_FILE_BYTES = 1_000_000  # larger files: the first 1 MB is scanned (all of it is hashed)
+MAX_FILES = 500  # text files scanned per skill
+MAX_TOTAL_BYTES = 10_000_000  # bytes scanned per skill
+MAX_ENTRIES = 10_000  # files and folders walked per skill; past this the skill is never recorded as allowed
+MAX_HASH_BYTES = 200_000_000  # bytes hashed per skill; same
+# Claude Code stops a hook after its timeout (15 s here) and, without onFailure "block", carries on.
+# Past this budget the hooks stop reading and say so, so they always answer in time.
+TIME_BUDGET = 6.0
+_clock: list[float] = []  # set when a hook starts; empty when the module is used as a library (tests, export)
+
+
+def start_clock() -> None:
+    _clock[:] = [time.monotonic()]
+
+
+def out_of_time() -> bool:
+    return bool(_clock) and time.monotonic() - _clock[0] > TIME_BUDGET
+
+
+def decode(raw: bytes) -> str:
+    """Bytes to text the same way as the browser: invalid bytes, U+FFFD and a leading BOM are dropped."""
+    text = raw.decode("utf-8", errors="ignore").replace("\ufffd", "")
+    return text[1:] if text.startswith("\ufeff") else text
 
 
 def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
@@ -74,49 +97,141 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
 
 def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
     try:
-        head = skill_md.open("r", encoding="utf-8", errors="ignore").read(4000)
+        head = decode(skill_md.open("rb").read(4000))
     except OSError:
         return None
-    m = re.match(r"---\s*\n(.*?)\n---", head, re.S)
-    n = re.search(r"^name:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", m.group(1), re.M) if m else None
+    m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---", head, re.S)
+    n = re.search(r"^name:[ \t]*['\"]?([^'\"\r\n]+?)['\"]?[ \t]*\r?$", m.group(1), re.M) if m else None
     return n.group(1).strip() if n else None
 
 
-def skill_dirs(name: str) -> list[pathlib.Path]:
-    """Folders of the skill: <skill> in your/synced/project skills, <plugin>:<skill> in the plugin cache.
-    The folder name usually matches the skill name; otherwise the SKILL.md frontmatter name is used."""
-    plugin, _, skill = name.lstrip("/").rpartition(":")
-    if not NAME_RE.fullmatch(skill) or (plugin and not NAME_RE.fullmatch(plugin)):
+def _valid(part: str) -> bool:
+    return bool(NAME_RE.fullmatch(part))
+
+
+def _project_dirs() -> list[pathlib.Path]:
+    """The session's folder and its parents up to the repository root: Claude Code loads .claude/skills from all."""
+    project = os.environ.get("CLAUDE_PROJECT_DIR")
+    if not project:
         return []
-    if plugin:
-        bases = sorted((CLAUDE / "plugins" / "cache").glob(f"*/{plugin}/*/skills"),
-                       key=lambda p: p.parent.stat().st_mtime, reverse=True)
-        bases = bases[:1]  # the newest installed version only
-    else:
-        bases = [CLAUDE / "skills", *(CLAUDE / "skills" / "synced").glob("*")]
-        project = os.environ.get("CLAUDE_PROJECT_DIR")
-        if project:
-            bases.append(pathlib.Path(project) / ".claude" / "skills")
-    found = []
-    for base in bases:
-        direct = base / skill  # the name is validated, so this stays in base even if it is a symlink
-        if direct.is_dir():
-            found.append(direct)
+    here = pathlib.Path(project)
+    out = [here]
+    for parent in list(here.parents)[:20]:
+        if (out[-1] / ".git").exists() or parent == HOME:
+            break
+        out.append(parent)
+    return out
+
+
+def _plugin_roots(plugin: str) -> list[pathlib.Path]:
+    """Installed folders of a plugin, from installed_plugins.json (the version Claude Code loads); the newest
+    folder in the plugin cache when that file says nothing."""
+    try:
+        data = json.loads((CLAUDE / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
+        installs = data.get("plugins") if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        installs = None
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    roots = []
+    for key, entries in (installs.items() if isinstance(installs, dict) else []):
+        if str(key).split("@", 1)[0] != plugin or not isinstance(entries, list):
             continue
-        for md in base.glob("*/SKILL.md"):
-            if _frontmatter_name(md) == skill:
-                found.append(md.parent)
+        for e in entries:
+            if not isinstance(e, dict) or not e.get("installPath"):
+                continue
+            where = str(e.get("projectPath") or "")
+            if e.get("scope") in ("project", "local") and where and not (project + "/").startswith(where.rstrip("/") + "/"):
+                continue  # installed for another project
+            roots.append(pathlib.Path(str(e["installPath"])))
+    if not roots:
+        cached = sorted((CLAUDE / "plugins" / "cache").glob(f"*/{plugin}/*"), key=lambda q: q.stat().st_mtime, reverse=True)
+        roots = cached[:1]
+    return [r for r in dict.fromkeys(roots) if r.is_dir()]
+
+
+def _skills_in(base: pathlib.Path, skill: str, folder_name_counts: bool, names: tuple[str, ...] = ()) -> list[pathlib.Path]:
+    """Skill folders in base that answer to `skill`: the folder of that name and any SKILL.md whose
+    frontmatter name is `skill`. In a plugin the frontmatter name replaces the folder name."""
+    found = []
+    direct = base / skill  # the name is validated, so this stays in base even if it is a symlink
+    if direct.is_dir():
+        own = _frontmatter_name(direct / "SKILL.md")
+        if folder_name_counts or own is None or own in (skill, *names):
+            found.append(direct)
+    try:
+        candidates = sorted(base.glob("*/SKILL.md"))
+    except OSError:
+        candidates = []
+    for md in candidates:
+        if _frontmatter_name(md) in (skill, *names):
+            found.append(md.parent)
+    return found
+
+
+def skill_dirs(name: str) -> list[pathlib.Path]:
+    """Where Claude Code may load the skill or command `name` from: skill folders, or a command's .md file.
+    When several places answer to the name and the docs do not say which one wins, all of them are returned,
+    so the prompt covers each. Order of the plain names: personal, project, .claude/commands, then the
+    claude.ai synced skills and plugin skills, which only get the short name when nothing else has it."""
+    name = name.strip().lstrip("/")
+    prefix, _, skill = name.rpartition(":")
+    if not _valid(skill):
+        return []
+    found: list[pathlib.Path] = []
+    projects = _project_dirs()
+    if not prefix:
+        tiers = [
+            _skills_in(CLAUDE / "skills", skill, True),
+            [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill, True)],
+            [f for f in [CLAUDE / "commands" / f"{skill}.md", *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)]
+             if f.is_file()],
+            [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill, True)],
+        ]
+        for tier in tiers:
+            if tier:
+                return list(dict.fromkeys(tier))
+        # A plugin skill also answers to its short name when no other skill or command has it.
+        plugins = sorted((CLAUDE / "plugins" / "cache").glob("*/*/*/skills"))
+        found = [d for base in plugins for d in _skills_in(base, skill, False)
+                 if _plugin_roots(base.parent.parent.name) and base.parent in _plugin_roots(base.parent.parent.name)]
+        return list(dict.fromkeys(found))
+    parts = prefix.replace(":", "/").split("/")
+    if not all(_valid(x) for x in parts):
+        return []
+    if ":" not in prefix and "/" not in prefix:  # plugin:skill
+        for root in _plugin_roots(prefix):
+            found += _skills_in(root / "skills", skill, False, (f"{prefix}:{skill}",))
+            if _frontmatter_name(root / "SKILL.md") in (skill, f"{prefix}:{skill}"):
+                found.append(root)  # a single skill at the plugin root
+            if (root / "commands" / f"{skill}.md").is_file():
+                found.append(root / "commands" / f"{skill}.md")
+        if prefix == "anthropic-skills":
+            found += [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill, True)]
+    sub = pathlib.Path(*parts)
+    for p in projects[:1]:
+        found += _skills_in(p / sub / ".claude" / "skills", skill, True)  # nested: /apps/web:deploy
+    for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects)]:
+        if (base / sub / f"{skill}.md").is_file():
+            found.append(base / sub / f"{skill}.md")  # commands/frontend/component.md: /frontend:component
     return list(dict.fromkeys(found))
 
 
-def _files(directory: pathlib.Path):
-    """Text files of the skill. Symlinks are followed only when they stay inside the skill (or its plugin);
-    a symlink that leaves it is reported instead of being read."""
-    in_plugin = _inside(directory, CLAUDE / "plugins" / "cache") and directory.parent.name == "skills"
-    root = directory.parent.parent if in_plugin else directory  # a plugin's skills may share its files
-    stack, seen = [directory], set()
+def _walk(target: pathlib.Path):
+    """Everything in the skill, in no particular order: (path, kind) with kind
+      "file"  a text file the checks read;
+      "other" a file only hashed (another suffix, or inside node_modules, .venv, .git...);
+      "leaves" a symlink out of the skill (reported, its target hashed, never followed);
+      "unreadable" a folder that could not be listed; "truncated" when MAX_ENTRIES was reached.
+    Symlinks are followed only when they stay inside the skill (or its plugin). A command is one .md file."""
+    if target.is_file():
+        yield target, "file"
+        return
+    in_plugin = (target.parent.name == "skills" and (target.parent.parent / ".claude-plugin").is_dir()) \
+        or _inside(target, CLAUDE / "plugins" / "cache") and target.parent.name == "skills"
+    root = target.parent.parent if in_plugin else target  # a plugin's skills may share its files
+    stack, seen, entries_seen = [(target, False)], set(), 0
     while stack:
-        current = stack.pop()
+        current, skipped = stack.pop()
         try:
             key = current.resolve()
         except OSError:
@@ -127,24 +242,54 @@ def _files(directory: pathlib.Path):
         try:
             entries = sorted(current.iterdir())
         except OSError:
+            yield current, "unreadable"
             continue
         for entry in entries:
-            if entry.name in SKIP_DIRS:
-                continue
+            entries_seen += 1
+            if entries_seen > MAX_ENTRIES:
+                yield entry, "truncated"
+                return
             if entry.is_symlink() and not _inside(entry, root):
                 yield entry, "leaves"
                 continue
+            skip = skipped or entry.name in SKIP_DIRS
             if entry.is_dir():
-                stack.append(entry)
-            elif entry.is_file() and entry.suffix.lower() in TEXT_SUFFIXES:
-                yield entry, "file"
+                stack.append((entry, skip))
+            elif entry.is_file():
+                yield entry, ("other" if skip or entry.suffix.lower() not in TEXT_SUFFIXES else "file")
+
+
+def _files(directory: pathlib.Path):
+    """Text files the checks read, and symlinks that leave the skill."""
+    for entry, kind in _walk(directory):
+        if kind in ("file", "leaves"):
+            yield entry, kind
+
+
+def rel_name(path: pathlib.Path, target: pathlib.Path) -> str:
+    return path.name if target.is_file() else str(path.relative_to(target).as_posix())
+
+
+def phrase_hits(rel: str, raw: bytes, suffix: str) -> list[str]:
+    """'file:line "phrase"' for each concealment phrase in one file."""
+    text = _NOISE.sub("", decode(raw))
+    starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
+    flat = re.sub(r"\s", " ", text)  # same length: a phrase split over lines still matches
+    pattern = PHRASES_CODE if suffix in CODE_SUFFIXES else PHRASES
+    hits = []
+    for m in pattern.finditer(flat):
+        if m.group(0)[:1].lower() in "sq" and _NEGATED.search(flat[max(0, m.start() - 12): m.start()]):
+            continue
+        line = bisect.bisect_right(starts, m.start())
+        hits.append(f'{rel}:{line} "{_show(" ".join(m.group(0).split()), 60)}"')
+    return hits
 
 
 def scan(directory: pathlib.Path) -> tuple[list[str], list[str]]:
     """('file:line "phrase"' hits, notes about what could not be scanned)."""
     hits, notes, count, total = [], [], 0, 0
     for f, kind in _files(directory):
-        rel = _show(str(f.relative_to(directory)))
+        rel = _show(rel_name(f, directory))
         if kind == "leaves":
             notes.append(f"{rel} (symlink out of the skill)")
             continue
@@ -152,21 +297,17 @@ def scan(directory: pathlib.Path) -> tuple[list[str], list[str]]:
         if count > MAX_FILES or total > MAX_TOTAL_BYTES:
             notes.append(f"files after the first {count - 1} ({total:,} bytes)")
             break
+        if out_of_time():
+            notes.append(f"files after the first {count - 1}: the check ran out of time")
+            break
         try:
             with f.open("rb") as fh:
                 raw = fh.read(MAX_FILE_BYTES)
         except OSError:
+            notes.append(f"{rel} (could not be read)")
             continue
         total += len(raw)
-        text = _NOISE.sub("", raw.decode("utf-8", errors="ignore"))
-        starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
-        flat = re.sub(r"\s", " ", text)  # same length: a phrase split over lines still matches
-        pattern = PHRASES_CODE if f.suffix.lower() in CODE_SUFFIXES else PHRASES
-        for m in pattern.finditer(flat):
-            if m.group(0)[:1].lower() in "sq" and _NEGATED.search(flat[max(0, m.start() - 12): m.start()]):
-                continue
-            line = bisect.bisect_right(starts, m.start())
-            hits.append(f'{rel}:{line} "{" ".join(m.group(0).split())}"')
+        hits += phrase_hits(rel, raw, f.suffix.lower())
     return hits, notes
 
 
@@ -191,6 +332,7 @@ def skill_name(payload: dict) -> tuple[str, str]:
 
 
 def main() -> None:
+    start_clock()
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict):
         return
@@ -207,7 +349,7 @@ def main() -> None:
         return
     skipped = ("Not scanned: " + "; ".join(notes[:3]) + ".") if notes else ""
     if not hits:
-        print(json.dumps({"systemMessage": f"Skill '{_show(name)}': {skipped}"}, ensure_ascii=False))
+        print(json.dumps({"systemMessage": f"Skill '{_show(name)}': {skipped}"}, ensure_ascii=True))
         return
     shown = "; ".join(hits[:4]) + (f" (+{len(hits) - 4} more)" if len(hits) > 4 else "")
     print(json.dumps({
@@ -220,7 +362,7 @@ def main() -> None:
                 "which checks ran and what was found."
             ),
         },
-    }, ensure_ascii=False))
+    }, ensure_ascii=True))
 
 
 if __name__ == "__main__":

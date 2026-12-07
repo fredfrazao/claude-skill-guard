@@ -11,7 +11,8 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
             ],
-            "timeout": 10
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       }
@@ -63,7 +64,8 @@
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
             ],
-            "timeout": 10
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       }

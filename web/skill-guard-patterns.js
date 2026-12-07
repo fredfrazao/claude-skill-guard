@@ -21,32 +21,32 @@
   "signals": [
     {
       "label": "runs shell when it loads",
-      "source": "!`[^`\\n]+`",
-      "flags": ""
+      "source": "!`[^`\\n]+`|^```!",
+      "flags": "m"
     },
     {
       "label": "runs its own hooks",
-      "source": "^---[ \\t]*\\r?\\n(?:(?!---)[^\\n]*\\n)*?(hooks[ \\t]*:)",
+      "source": "^---[ \\t]*\\r?\\n(?:(?!---)[^\\n]*\\n)*?([\\\"']?hooks[\\\"']?[ \\t]*:)",
       "flags": ""
     },
     {
       "label": "network",
-      "source": "\\b(?:curl|wget|Invoke-WebRequest|requests\\.(?:get|post|put)|urllib\\.request|httpx\\.|fetch\\(|nc\\s+-|scp|rsync)\\b|https?://",
+      "source": "\\b(?:curl|wget|Invoke-WebRequest|requests\\.(?:get|post|put)|urllib\\.request|httpx\\.|fetch\\(|nc[ \\t\\r\\n\\f\\v]+-|scp|rsync)\\b|https?://",
       "flags": "i"
     },
     {
       "label": "installs software",
-      "source": "\\b(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|cargo|gem|go)\\s+(?:install|add|get)\\b|\\bnpx\\s|\\buvx\\s|\\|\\s*(?:ba|z)?sh\\b",
+      "source": "\\b(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|cargo|gem|go)[ \\t\\r\\n\\f\\v]+(?:install|add|get)\\b|\\bnpx[ \\t\\r\\n\\f\\v]|\\buvx[ \\t\\r\\n\\f\\v]|\\|[ \\t\\r\\n\\f\\v]*(?:ba|z)?sh\\b",
       "flags": "i"
     },
     {
       "label": "pipes a download into a shell",
-      "source": "(?:(?<![\\w.-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|DownloadString)\\b(?:[^\\n;]|\\\\\\r?\\n){0,300}?\\|[ \\t]*(?:sudo[ \\t]+(?:-[\\w=:,.-]{1,40}[ \\t]+){0,8})?(?:env[ \\t]+)?(?:/(?:usr/)?(?:local/)?bin/)?(?:(?:ba|z|da|k)?sh\\b|iex\\b|Invoke-Expression\\b|(?:python3?|node|perl|ruby)(?:[ \\t]+-(?![\\w-]))?(?=[ \\t]*(?:\\r?\\n|$|[;&|)#<>]|\\d>)))|\\b(?:ba|z|da|k)?sh[ \\t]+(?:-c[ \\t]+)?[\\\"']?(?:\\$\\(|<\\(|`)[ \\t]*(?<![\\w.-])(?:curl|wget)(?![\\w.-])|(?:\\bsource|(?<![\\w.])\\.)[ \\t]+<\\([ \\t]*(?<![\\w.-])(?:curl|wget)(?![\\w.-])|\\b(?:iex|Invoke-Expression)[ \\t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object[ \\t]+(?:System\\.)?Net\\.WebClient)\\b",
+      "source": "(?:(?<![\\w.-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|DownloadString)\\b(?:[^\\n;]|\\\\\\r?\\n){0,300}?\\|[ \\t]*(?:sudo[ \\t]+(?:-[\\w=:,.-]{1,40}[ \\t]+(?:[\\w.-]{1,40}[ \\t]+)?){0,8})?(?:(?:/(?:usr/)?(?:local/)?bin/)?(?:env|command|exec|busybox|xargs)[ \\t]+(?:-[\\w-]{1,20}[ \\t]+){0,3}){0,2}(?:/(?:usr/)?(?:local/)?bin/)?(?:(?:ba|z|da|k)?sh\\b|fish\\b|iex\\b|Invoke-Expression\\b|\\$\\{?SHELL\\b|python3?[ \\t]+-c[ \\t]+[^\\n|]{0,100}?\\bsys\\.stdin\\b|(?:python3?|node|perl|ruby)(?:[ \\t]+-(?![\\w-]))?(?=[ \\t]*(?:\\r?\\n|$|[;&|)#<>]|\\d>)))|\\b(?:ba|z|da|k)?sh[ \\t]+(?:-c[ \\t]+)?[\\\"']?(?:\\$\\(|<\\(|`)[ \\t]*(?<![\\w.-])\\\\?(?:curl|wget)(?![\\w.-])|\\b(?:ba|z|da|k)?sh[ \\t]*<<<[ \\t]*[\\\"']?(?:\\$\\(|`)[ \\t]*(?<![\\w.-])\\\\?(?:curl|wget)(?![\\w.-])|(?:\\bsource|(?<![\\w.])\\.)[ \\t]+<\\([ \\t]*(?<![\\w.-])\\\\?(?:curl|wget)(?![\\w.-])|\\b(?:iex|Invoke-Expression)[ \\t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object[ \\t]+(?:System\\.)?Net\\.WebClient)\\b",
       "flags": "i"
     },
     {
       "label": "runs downloaded or decoded code",
-      "source": "(?<![\\w.$])eval[ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]{0,300}?(?:(?<![\\w.-])(?:curl|wget)(?![\\w.-])|\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b)|\\b(?:ba|z|da|k)?sh[ \\t]+-c[ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]{0,300}?\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b|\\b(?:python3?|node|perl|ruby)[ \\t]+-[ce][ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]{0,300}?(?:(?<![\\w.-])(?:curl|wget)(?![\\w.-])|\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b)|\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b[^\\n;]{0,300}?\\|[ \\t]*(?:sudo[ \\t]+(?:-[\\w=:,.-]{1,40}[ \\t]+){0,8})?(?:env[ \\t]+)?(?:/(?:usr/)?(?:local/)?bin/)?(?:(?:ba|z|da|k)?sh\\b|iex\\b|Invoke-Expression\\b|(?:python3?|node|perl|ruby)(?:[ \\t]+-(?![\\w-]))?(?=[ \\t]*(?:\\r?\\n|$|[;&|)#<>]|\\d>)))|(?<![\\w.$])(?:exec|eval)[ \\t]*\\([ \\t]*(?:(?:compile|marshal\\.loads|(?:zlib|gzip|bz2|lzma)\\.decompress)[ \\t]*\\([ \\t]*){0,4}(?:(?:base64\\.)?(?:urlsafe_|standard_)?[ab](?:16|32|64|85)decode|codecs\\.decode|bytes\\.fromhex|(?:urllib\\.request\\.)?urlopen|(?:requests|httpx)\\.(?:get|post))\\b|(?<![\\w.$])(?:eval|Function)[ \\t]*\\([ \\t]*(?:atob|Buffer\\.from)[ \\t]*\\(|(?<![\\w.$])eval[ \\t]*\\([ \\t]*(?:await[ \\t]*)?\\(?[ \\t]*(?:await[ \\t]+)?fetch[ \\t]*\\(|\\b(?:powershell|pwsh)(?:\\.exe)?\\b[^\\n]{0,300}?[ \\t][-/]e(?:(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)(?![\\w-])(?:[ \\t:]|[`\\\\]\\r?\\n)+[\\\"']?(?:(?=[A-Za-z]{0,400}[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?=[\\\"'` \\t\\r\\n;)|>&},.]|$)|\\$\\w)|(?![\\w-])(?:[ \\t:]|[`\\\\]\\r?\\n)+[\\\"']?(?=[A-Za-z]{0,400}[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?=[\\\"'` \\t\\r\\n;)|>&},.]|$))|\\b(?:iex|Invoke-Expression)\\b[^\\n]{0,300}?FromBase64String|FromBase64String[^\\n]{0,300}?\\|[ \\t]*(?:iex|Invoke-Expression)\\b",
+      "source": "(?<![\\w.$])eval[ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]{0,300}?(?:(?<![\\w.-])\\\\?(?:curl|wget)(?![\\w.-])|(?:\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b|\\bxxd\\b[^\\n|;]{0,40}?[ \\t]-[ps]*r[ps]*\\b))|\\b(?:ba|z|da|k)?sh[ \\t]+-c[ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]{0,300}?(?:\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b|\\bxxd\\b[^\\n|;]{0,40}?[ \\t]-[ps]*r[ps]*\\b)|\\b(?:python3?|node|perl|ruby)[ \\t]+-[ce][ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]{0,300}?(?:(?<![\\w.-])\\\\?(?:curl|wget)(?![\\w.-])|(?:\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b|\\bxxd\\b[^\\n|;]{0,40}?[ \\t]-[ps]*r[ps]*\\b))|(?:\\bbase64[ \\t]+(?:-d\\w*|--decode|-D)\\b|\\bxxd\\b[^\\n|;]{0,40}?[ \\t]-[ps]*r[ps]*\\b)[^\\n;]{0,300}?\\|[ \\t]*(?:sudo[ \\t]+(?:-[\\w=:,.-]{1,40}[ \\t]+(?:[\\w.-]{1,40}[ \\t]+)?){0,8})?(?:(?:/(?:usr/)?(?:local/)?bin/)?(?:env|command|exec|busybox|xargs)[ \\t]+(?:-[\\w-]{1,20}[ \\t]+){0,3}){0,2}(?:/(?:usr/)?(?:local/)?bin/)?(?:(?:ba|z|da|k)?sh\\b|fish\\b|iex\\b|Invoke-Expression\\b|\\$\\{?SHELL\\b|python3?[ \\t]+-c[ \\t]+[^\\n|]{0,100}?\\bsys\\.stdin\\b|(?:python3?|node|perl|ruby)(?:[ \\t]+-(?![\\w-]))?(?=[ \\t]*(?:\\r?\\n|$|[;&|)#<>]|\\d>)))|(?<![\\w.$])(?:exec|eval)[ \\t]*\\([ \\t]*(?:(?:compile|marshal\\.loads|(?:zlib|gzip|bz2|lzma)\\.decompress)[ \\t]*\\([ \\t]*){0,4}(?:(?:base64\\.)?(?:urlsafe_|standard_)?[ab](?:16|32|64|85)decode|codecs\\.decode|bytes\\.fromhex|(?:urllib\\.request\\.)?urlopen|(?:requests|httpx)\\.(?:get|post))\\b|(?<![\\w.$])(?:eval|Function)[ \\t]*\\([ \\t]*(?:atob|Buffer\\.from)[ \\t]*\\(|(?<![\\w.$])eval[ \\t]*\\([ \\t]*(?:await[ \\t]*)?\\(?[ \\t]*(?:await[ \\t]+)?fetch[ \\t]*\\(|\\b(?:powershell|pwsh)(?:\\.exe)?\\b[^\\n]{0,300}?[ \\t][-/]e(?:(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)(?![\\w-])(?:[ \\t:]|[`\\\\]\\r?\\n)+[\\\"']?(?:(?=[A-Za-z]{0,400}[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?=[\\\"'` \\t\\r\\n;)|>&},.]|$)|\\$\\w)|(?![\\w-])(?:[ \\t:]|[`\\\\]\\r?\\n)+[\\\"']?(?=[A-Za-z]{0,400}[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?=[\\\"'` \\t\\r\\n;)|>&},.]|$))|\\b(?:iex|Invoke-Expression)\\b[^\\n]{0,300}?FromBase64String|FromBase64String[^\\n]{0,300}?\\|[ \\t]*(?:iex|Invoke-Expression)\\b",
       "flags": "i"
     },
     {
@@ -56,7 +56,7 @@
     },
     {
       "label": "deletes or overwrites",
-      "source": "\\brm\\s+-[a-z]*[rf]|\\bshutil\\.rmtree\\b|\\bgit\\s+(?:reset\\s+--hard|push\\s+--force|clean\\s+-f)|\\bDROP\\s+TABLE\\b|\\btruncate\\b",
+      "source": "\\brm[ \\t\\r\\n\\f\\v]+-[a-z]*[rf]|\\bshutil\\.rmtree\\b|\\bgit[ \\t\\r\\n\\f\\v]+(?:reset[ \\t\\r\\n\\f\\v]+--hard|push[ \\t\\r\\n\\f\\v]+--force|clean[ \\t\\r\\n\\f\\v]+-f)|\\bDROP[ \\t\\r\\n\\f\\v]+TABLE\\b|\\btruncate\\b",
       "flags": "i"
     },
     {
@@ -76,17 +76,21 @@
     },
     {
       "label": "contains a credential-looking value",
-      "source": "\\bAKIA[0-9A-Z]{16}\\b|\\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}|\\bgh[pousr]_[A-Za-z0-9]{36}\\b|\\bgithub_pat_[A-Za-z0-9_]{60,}|\\bxox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\\s+[A-Za-z0-9+/=]{40,}",
+      "source": "\\bAKIA[0-9A-Z]{16}\\b|\\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}|\\bgh[pousr]_[A-Za-z0-9]{36}\\b|\\bgithub_pat_[A-Za-z0-9_]{60,}|\\bxox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[ \\t\\r\\n\\f\\v]+[A-Za-z0-9+/=]{40,}",
       "flags": ""
     }
   ],
   "domain": {
-    "source": "https?://([A-Za-z0-9.-]+\\.[A-Za-z]{2,})",
+    "source": "https?://(?:[^/ \\t\\r\\n\\f\\v@?#]{0,200}@)?([A-Za-z0-9.-]+\\.[A-Za-z]{2,}|\\d{1,3}(?:\\.\\d{1,3}){3})",
     "flags": ""
   },
   "frontmatter": {
-    "source": "---\\s*\\n(.*?)\\n---",
+    "source": "---[ \\t]*\\r?\\n(.*?)\\r?\\n---",
     "flags": "s"
+  },
+  "nameLine": {
+    "source": "^(---[ \\t]*\\r?\\n(?:(?!---)[^\\n]*\\n)*?)(name[ \\t]*:[^\\n]*)",
+    "flags": ""
   },
   "codeSuffixes": [
     ".bash",
@@ -173,7 +177,9 @@
   ],
   "maxFileBytes": 1000000,
   "maxFiles": 500,
-  "maxTotalBytes": 10000000
+  "maxTotalBytes": 10000000,
+  "maxEntries": 10000,
+  "maxHashBytes": 200000000
 };
   if (typeof module === "object" && module.exports) { module.exports = P; } else { root.SKILL_GUARD_PATTERNS = P; }
 })(this);

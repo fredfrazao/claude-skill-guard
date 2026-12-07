@@ -28,7 +28,7 @@ def python_result(skill: pathlib.Path) -> dict:
     return {
         "sha": info["sha"], "files": info["files"], "scripts": info["scripts"],
         "signals": [list(kv) for kv in info["signals"].items()], "domains": info["domains"],
-        "hits": hits, "notes": notes,
+        "hits": hits, "notes": notes, "readNotes": info["notes"], "complete": info["complete"],
         "description": fm.get("description"), "allowedTools": fm.get("allowed-tools"),
     }
 
