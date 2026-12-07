@@ -24,12 +24,14 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 
 ## Finding the skill
 
-- For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache.
+- For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache. The skill and command paths in its `plugin.json` are read too.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
-- A skill whose frontmatter name cannot be read line by line (flow syntax, anchors, escapes, a name over two lines) may answer to any name. It is added to every prompt in its folder.
+- The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, an indented mapping, a name over several lines) may hide a name.
+- Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.
 - A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
-- Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second, up to 8 levels down, and not in hidden folders. A nested skill past that loads without a prompt, and its load commands are blocked.
-- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, a worktree that loads the main checkout's skills, and custom skill paths in `plugin.json`. These load without a prompt, and their load commands are blocked because their files are not found.
+- Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second and 8 levels down. Hidden folders, `node_modules`, virtual environments and symlinked folders are skipped.
+- A nested skill past that is not reviewed. If nothing else has its name, it loads without a prompt and its load commands are blocked.
+- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, skills-directory plugins, and a worktree that loads the main checkout's skills. These are not reviewed, and their load commands are blocked when their files are not found.
 
 ## What the summary means
 

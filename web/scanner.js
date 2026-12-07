@@ -101,6 +101,9 @@
     while (stack.length) {
       var cur = stack.pop();
       var names = Object.keys(cur.dirs).concat(Object.keys(cur.files)).sort(byCodePoint);
+      if (cur === tree && cur.files["SKILL.md"] && !cur.dirs["SKILL.md"]) {  // the skill's own SKILL.md first
+        names = ["SKILL.md"].concat(names.filter(function (n) { return n !== "SKILL.md"; }));
+      }
       names.forEach(function (name) {
         if (cur.dirs[name]) stack.push(cur.dirs[name]);
         else out.push(cur.files[name]);

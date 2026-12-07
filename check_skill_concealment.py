@@ -98,55 +98,60 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
         return False
 
 
-ANY_NAME = "\0any"  # a name the guard cannot read the way YAML does: it may be any name
-_FM_NAME = re.compile(r"^[\"']?name[\"']?[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
-# Top-level syntax that can hide a key from a line-by-line read: flow mappings, anchors, tags, complex keys,
-# merges, aliases, directives, and quoted keys with escapes.
-_ODD_KEY = re.compile(r"^(?:[{\[&!?*%]|<<|[\"'][^\"':]*\\)")
+ANY_NAME = "\0any"  # a name the guard cannot read for sure: it may be any name
+# Claude Code's own frontmatter match: "---", any whitespace up to a line break, then up to the first "---".
+_FM_BLOCK = re.compile(r"---\s*\n([\s\S]*?)---")
+_PLAIN_KEY = re.compile(r"([A-Za-z0-9_-]+)[ \t]*:(?:[ \t]+(.*))?$")
+_NULLS = ("", "~", "null", "Null", "NULL")
 
 
 def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
-    """The top-level frontmatter name; None when there is none (the folder name is used); ANY_NAME when the
-    frontmatter could hide or change it."""
+    """The frontmatter name; None when there is none (the folder name is used); ANY_NAME when the frontmatter
+    is not plain enough to be sure. Only plain `key: value` lines at the left edge, with their values indented
+    below them, are read; anything else (flow syntax, anchors, tags, quoted keys, escapes, odd line breaks,
+    an indented first key, a name over several lines) may hide a name, so it may be any name."""
     try:
         head = decode(skill_md.open("rb").read(65536))
     except OSError:
         return None
-    if not re.match(r"---[ \t]*\r?\n", head):
+    if not head.startswith("---"):
         return None
-    m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---", head, re.S)
+    m = _FM_BLOCK.match(head)
     if not m:
-        return ANY_NAME  # not closed within 64 KB
+        # Claude Code reads the whole file; the guard reads 64 KB. "---x" with no closing is no frontmatter.
+        return ANY_NAME if re.match(r"---\s*\n", head) else None
     body = m.group(1).replace("\r\n", "\n")
-    if re.search("[\r\x85\u2028\u2029]", body):
-        return ANY_NAME  # line breaks YAML sees and a line-by-line read does not
-    lines = body.split("\n")
+    if re.search("[\r\x85\u2028\u2029]", body) or re.search(r"^[ ]*\t", body, re.M):
+        return ANY_NAME
+    lines = [ln for ln in body.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
+    if lines and lines[0][:1] == " ":
+        return ANY_NAME  # the whole mapping is indented
     values = []
     for i, line in enumerate(lines):
-        if _ODD_KEY.match(line):
+        if line[:1] == " ":
+            continue  # the value of the key above
+        k = _PLAIN_KEY.match(line)
+        if not k:
             return ANY_NAME
-        n = _FM_NAME.match(line)
-        if not n:
-            continue  # indented lines belong to another key
-        after = lines[i + 1] if i + 1 < len(lines) else ""
-        if after[:1] in (" ", "\t") and after.strip() and not after.lstrip().startswith("#"):
-            return ANY_NAME  # the value goes on over the next line
-        values.append(n.group(1) or "")
+        if k.group(1) != "name":
+            continue
+        if i + 1 < len(lines) and lines[i + 1][:1] == " ":
+            return ANY_NAME  # the value is on, or goes on over, the next lines
+        values.append((k.group(2) or "").strip())
     if len(values) > 1:
         return ANY_NAME
     if not values:
         return None
-    raw = values[0]
-    if raw.startswith("#"):
-        return None  # only a comment: no name
-    value = re.sub(r"[ \t]+#.*$", "", raw).strip()
-    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
-        if "\\" in value or value.count(value[0]) > 2:
-            return ANY_NAME  # an escape sequence
+    value = re.sub(r"(?:^|[ \t]+)#.*$", "", values[0]).strip()
+    if value[:1] in ("'", '"'):
+        q = value[0]
+        if len(value) < 2 or value[-1] != q or q in value[1:-1] or "\\" in value:
+            return ANY_NAME
         value = value[1:-1].strip()
-    elif value in ("", "~", "null", "Null", "NULL"):
-        return None  # YAML null: the folder name is used
-    if not value or value[0] in "|>&*!{[\"'%@`":
+        return value or None
+    if value in _NULLS:
+        return None
+    if value[0] in "|>&*!{[%@`,?:-" or ": " in value or value.endswith(":"):
         return ANY_NAME
     return value
 
@@ -199,6 +204,27 @@ def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
     return found
 
 
+def _manifest(root: pathlib.Path) -> dict:
+    try:
+        data = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _manifest_paths(root: pathlib.Path, key: str) -> list[pathlib.Path]:
+    """Extra skill or command paths a plugin's manifest declares, kept inside the plugin."""
+    value = _manifest(root).get(key)
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    out = []
+    for item in items:
+        if isinstance(item, str) and item and "\0" not in item:
+            path = root / item
+            if _inside(path, root):
+                out.append(path)
+    return out
+
+
 def _plugin_roots(plugin: str) -> list[pathlib.Path]:
     """Installed folders of a plugin, from installed_plugins.json (the version Claude Code loads); the newest
     folder in the plugin cache when that file says nothing."""
@@ -212,10 +238,13 @@ def _plugin_roots(plugin: str) -> list[pathlib.Path]:
     project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
     roots = []
     for key, entries in (installs.items() if isinstance(installs, dict) else []):
-        if str(key).split("@", 1)[0] != plugin or not isinstance(entries, list):
+        if not isinstance(entries, list):
             continue
         for e in entries:
             if not isinstance(e, dict) or not e.get("installPath"):
+                continue
+            # Its skills are named after the manifest's name, which can differ from the marketplace entry.
+            if plugin not in (str(key).split("@", 1)[0], _manifest(pathlib.Path(str(e["installPath"]))).get("name")):
                 continue
             where = str(e.get("projectPath") or "")
             if e.get("scope") in ("project", "local") and where and not (project + "/").startswith(where.rstrip("/") + "/"):
@@ -259,18 +288,30 @@ def _skills_in(base: pathlib.Path, skill: str, names: tuple[str, ...] = ()) -> l
 
 
 def _in_plugin(root: pathlib.Path, plugin: str, skill: str, sub: tuple[str, ...] = ()) -> list[tuple[pathlib.Path, str]]:
-    """What answers to `skill` in one installed plugin: its skills, a single skill at its root (named after the
-    plugin unless its frontmatter says otherwise), and its commands (commands/<sub>/<skill>.md)."""
-    found = [] if sub else _skills_in(root / "skills", skill, (f"{plugin}:{skill}",))
-    if not sub and (root / "SKILL.md").is_file():
-        own = _frontmatter_name(root / "SKILL.md")
-        if own in (skill, f"{plugin}:{skill}") or (own is None and skill == plugin):
-            found.append((root, "folder"))
-        elif own == ANY_NAME:
-            found.append((root, "any"))
-    command = root / "commands" / pathlib.Path(*sub, f"{skill}.md")
-    if command.is_file():
-        found.append((command, "folder"))
+    """What may answer to `skill` in one installed plugin: its skills (skills/ and any paths its manifest adds),
+    a single skill at its root (named after the plugin or its folder unless its frontmatter says otherwise), and
+    its commands (commands/<sub>/<skill>.md, and the manifest's command paths)."""
+    found: list[tuple[pathlib.Path, str]] = []
+    names = (f"{plugin}:{skill}",)
+    if not sub:
+        for base in [root / "skills", *_manifest_paths(root, "skills")]:
+            if (base / "SKILL.md").is_file():  # a path to one skill
+                own = _frontmatter_name(base / "SKILL.md")
+                if own in (skill, *names, ANY_NAME) or (own is None and base.name == skill):
+                    found.append((base, "folder" if own != ANY_NAME else "any"))
+            else:
+                found += _skills_in(base, skill, names)
+        if (root / "SKILL.md").is_file():
+            own = _frontmatter_name(root / "SKILL.md")
+            if own in (skill, *names) or (own is None and skill in (plugin, root.name, root.parent.name)):
+                found.append((root, "folder"))
+            elif own == ANY_NAME:
+                found.append((root, "any"))
+    for base in [root / "commands", *_manifest_paths(root, "commands")]:
+        if base.is_file() and base.suffix == ".md" and not sub and base.stem == skill:
+            found.append((base, "folder"))
+        elif (base / pathlib.Path(*sub, f"{skill}.md")).is_file():
+            found.append((base / pathlib.Path(*sub, f"{skill}.md"), "folder"))
     return found
 
 
@@ -294,11 +335,14 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
         tiers = [  # evaluated in order, only as far as needed
             lambda: _skills_in(CLAUDE / "skills", skill),
             lambda: [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill)],
-            lambda: [(f, "folder") for f in [CLAUDE / "commands" / f"{skill}.md",
-                                             *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)]
+            # A command has the name, but a skill of that name wins over it: the search goes on.
+            lambda: [(f, "alias") for f in [CLAUDE / "commands" / f"{skill}.md",
+                                            *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)]
                      if f.is_file()],
             lambda: _nested_skill_dirs(skill),
-            lambda: [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill)],
+            # A synced skill gives its short name up to a plugin skill (it keeps anthropic-skills:<name>).
+            lambda: [(d, "any") for s in sorted((CLAUDE / "skills" / "synced").glob("*"))
+                     for d, _ in _skills_in(s, skill)],
         ]
         for tier in tiers:
             here = tier()
@@ -353,8 +397,8 @@ def _walk(target: pathlib.Path):
         if key in seen:  # symlink loops
             continue
         seen.add(key)
-        try:
-            entries = sorted(current.iterdir())
+        try:  # the skill's own SKILL.md first, so the entry cap never leaves it out
+            entries = sorted(current.iterdir(), key=lambda e: (not (current == target and e.name == "SKILL.md"), e))
         except OSError:
             yield current, "unreadable"
             continue

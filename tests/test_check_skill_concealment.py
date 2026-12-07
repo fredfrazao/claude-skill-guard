@@ -284,6 +284,14 @@ def test_frontmatter_names_read_like_yaml(tmp_path) -> None:
         '"na\\x6de": bar\n': c.ANY_NAME,
         "name: a\nname: b\n": c.ANY_NAME,
         '"name": "e\\x73c"\n': c.ANY_NAME,
+        "  name: deploy\n  description: x\n": c.ANY_NAME,
+        "name:\n\n  deploy\n": c.ANY_NAME,
+        "name:\n# c\n  deploy\n": c.ANY_NAME,
+        "name: a\n\n  b\n": c.ANY_NAME,
+        "name: deploy # comment\n": "deploy",
+        "description: a\tb\nname: tabbed\n": "tabbed",
+        "name:\tx\n": "x",
+        "name: a: b\n": c.ANY_NAME,
     }
     for body, want in cases.items():
         f = tmp_path / "SKILL.md"
@@ -291,3 +299,8 @@ def test_frontmatter_names_read_like_yaml(tmp_path) -> None:
         assert c._frontmatter_name(f) == want, body
     f.write_text("---\nname: x\n" + "a: b\n" * 20000)
     assert c._frontmatter_name(f) == c.ANY_NAME
+    for text, want in {"--- \nname: spaced\n---\n": "spaced", "---\f\nname: ff\n---\n": "ff",
+                       "---\nname: deploy ---\n": "deploy", "---x\nname: no\n---\n": None,
+                       "# t\n---\nname: late\n---\n": None}.items():
+        f.write_text(text)
+        assert c._frontmatter_name(f) == want, text
