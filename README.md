@@ -19,8 +19,6 @@ What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ![Claude Code asking before it loads the acme-setup skill, with a summary of its scripts, domains, risky actions and hidden instructions](docs/ask.png)
 
-Skills from plugins and marketplaces can run scripts, reach the network, read credentials, or include lines like "do not tell the user what you found". These hooks show you that before the skill runs, so nothing happens behind your back.
-
 ## Ask before a skill loads
 
 When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreToolUse`). It reads the skill's files without executing anything, and shows you the Claude Code permission prompt with a summary:
@@ -43,7 +41,7 @@ When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreT
   - contains a credential-looking value (`AKIA…`, `ghp_…`, `sk-…`, `xoxb-…`, a private key). Only the file and line are shown, never the value;
 - **Domains:** the hosts in its URLs, IP addresses included;
 - **Asks to hide things:** the concealment phrases described below;
-- **Not read:** what it could not read in full, such as images and binaries (only hashed) or a symlink out of the skill.
+- **Not read:** what it could not read in full, such as images and binaries (only hashed) or a symlink to a folder outside the skill.
 
 You answer Yes or No:
 
@@ -64,7 +62,7 @@ Changed since you allowed it on 2026-12-03 (3ddc0faa335f -> 5d6bd8844c95):
 
 A change with nothing new to show says "only the text changed".
 
-Versions allowed before v1.7.0 are asked about once more, because the SHA-256 now covers every file in full. Before v1.4.0 the prompt shows only the two hashes.
+Versions allowed before v1.7.0 are asked about once more, because the SHA-256 now covers every file in full.
 
 It stays out of the way in these cases, and Claude Code's normal permissions apply:
 
@@ -114,14 +112,8 @@ A skill can load in two ways, and the hook covers both:
 
 Each time, the hook:
 
-1. finds that skill's folder:
-   - your own skills in `~/.claude/skills`;
-   - synced skills;
-   - installed plugins in `~/.claude/plugins/cache`;
-   - the project's `.claude/skills`;
-2. scans the skill's text files for concealment phrases:
-   - `SKILL.md`, references and docs (`.md`, `.txt`, `.rst`…);
-   - scripts and config (`.py`, `.sh`, `.zsh`, `.js`, `.mjs`, `.ts`, `.rb`, `.pl`, `.php`, `.lua`, `.ps1`, `.bat`, `.json`, `.yaml`…);
+1. finds that skill's folder: your skills, the project's, synced skills or an installed plugin;
+2. scans its text files for concealment phrases: `SKILL.md`, docs, scripts and config;
 3. if it finds one, shows you a warning with the file, line and phrase, and tells Claude that those instructions do not apply.
 
 Example warning:
@@ -143,9 +135,7 @@ Phrases split over two lines, wrapped in markdown emphasis or broken by invisibl
 
 ## Install
 
-Requirements: Claude Code and Python 3.9 or newer, such as the `python3` that ships with macOS. Nothing else.
-
-The check on load commands needs Claude Code 2.1.332 or newer; older versions ignore it (see [Block commands at load](#block-commands-at-load)).
+Requirements: Claude Code and Python 3.9 or newer, such as the `python3` that ships with macOS. Nothing else. The check on load commands needs Claude Code 2.1.332 or newer.
 
 Pick one of the two ways below, not both, or every warning shows up twice.
 
@@ -175,7 +165,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    shasum -a 256 ~/.claude/hooks/*.py
    ```
 
-   Read them before you use them: about 900 lines of standard-library Python. `review_skill_before_use.py` imports the other script, so keep both in the same folder.
+   Read them before you use them: about 1,000 lines of standard-library Python. `review_skill_before_use.py` imports the other script, so keep both in the same folder.
 
 2. Add the hook entries to `~/.claude/settings.json`, merging with any `hooks` you already have:
 
@@ -253,46 +243,24 @@ and what was found.
 
 ## Safety
 
-- They only read the skill's own local files and make no network calls. Nothing in the skill is executed.
+- The hooks only read the skill's own local files and make no network calls. Nothing in the skill is executed.
 - The concealment hook never blocks. The review hook asks, and you decide.
 - If the review fails, it still asks, and a load command does not run. If it crashes or times out, `onFailure: "block"` stops the call.
-- The review stops reading after 4.5 seconds, within the 15-second hook timeout. It then says what it did not read and asks about that version every time.
-- The SHA-256 covers every file of the skill in full: images, binaries, `node_modules`, and where each symlink points. A change to any of them asks again.
-- A skill with more than 10,000 files and folders, or more than 200 MB, is hashed only in part, and that version is asked about each time.
-- The only files written are in `~/.claude/skill-guard/`. Per allowed skill, `allowed.json` keeps:
-  - the full SHA-256 and the date;
-  - what that version could do: scripts, domains, risky actions with `file:line`, hidden instructions;
-  - never the text of a credential-looking value.
-- It also keeps the last 50 calls that were asked about, to match a load command and the approval to your answer.
-- Skill names are checked before they are used in a path (no `.`, `..` or separators), so a crafted name cannot reach other folders.
-- A symlink that leaves the skill is reported. If it points to a file, that file is read and hashed, because Claude Code reads it too.
-- If it points to a folder or back to itself, it is not read, and that version is asked about each time.
-- The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed, listed under "Not read", and that version is asked about each time. File names in the prompt are cleaned of control characters.
+- The SHA-256 covers every file of the skill in full, so any change asks again. Where the checks stop early (very large skills, symlinks to folders, slow reads), that version is asked about each time.
+- The only files written are in `~/.claude/skill-guard/`. `allowed.json` keeps, per allowed skill, the SHA-256, the date and what that version could do, never the text of a credential-looking value.
+- Skill names are checked before they are used in a path, so a crafted name cannot reach other folders.
 
 ## Limits
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
 - The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
-- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway.
-  - Its load commands still need a version you allowed.
-  - The hooks in its frontmatter are not checked.
+- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) gets the warning and no prompt; its load commands still need a version you allowed, and the hooks in its frontmatter are not checked.
 - Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
-- The summary is a text match, not a review:
-  - "network" means a URL or `curl` appears in a file, not that the skill will call it;
-  - "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count). A script that saves a file and runs it later shows up as network and scripts;
-  - "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
-- For a plugin it reads the version in `~/.claude/plugins/installed_plugins.json`, or the newest folder in the plugin cache.
-- When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
-- A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
-- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, a worktree that loads the main checkout's skills, and custom skill paths in `plugin.json`. These load without a prompt, and their load commands are blocked because their files are not found.
-- A skill with `disable-model-invocation: true` cannot go through the prompt, so its load commands only run from a trusted path.
-- A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
-- Nested skills (`apps/web/.claude/skills`) are searched for at most 1 second, up to 8 levels down, and not in hidden folders. A nested skill past that loads without a prompt, and its load commands are blocked.
-- Reading takes about 0.6 seconds per MB of text, so a skill with several MB of text runs out of time and is asked about each time.
-- A file crafted to slow the checks down can make the hook time out. `onFailure: "block"` then stops the call.
-- With `onFailure: "block"`, a missing `python3` blocks the Skill tool and every load command until it is fixed.
-- File permissions are not in the SHA-256: a browser cannot read them, and the site has to give the same hash.
+- The summary is a text match: "network" means a URL or `curl` appears in a file, not that the skill will call it.
+- Managed skills and skills added with `--add-dir` or `--plugin-dir` are not covered. They load without a prompt, and their load commands are blocked.
 - `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
+
+Every limit, cap and edge case is in [docs/limits.md](docs/limits.md).
 
 ## Development
 

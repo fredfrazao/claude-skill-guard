@@ -1,0 +1,46 @@
+# What skill-guard reads, and where it stops
+
+The details behind [Safety and Limits](../README.md#safety) in the README. Wherever the checks stop early, that version is asked about each time, because nothing unread is recorded as allowed.
+
+## What is hashed and read
+
+- The SHA-256 covers every file of the skill in full: images, binaries, `node_modules`, and where each symlink points.
+- File permissions are not in the SHA-256. A browser cannot read them, and the site has to give the same hash.
+- The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read".
+- A skill with more than 10,000 files and folders, or more than 200 MB, is hashed only in part.
+- File names in the prompt are cleaned of control characters.
+
+## Symlinks
+
+- A symlink inside the skill is followed, and where it points is part of the hash.
+- A symlink that leaves the skill is reported. If it points to a file, that file is read and hashed, because Claude Code reads it too.
+- If it points to a folder or back to itself, it is not read.
+
+## Time
+
+- The review stops reading after 4.5 seconds, within the 15-second hook timeout. It then says what it did not read.
+- Reading takes about 0.6 seconds per MB of text, so a skill with several MB of text runs out of time.
+- A file crafted to slow the checks down can make the hook time out. `onFailure: "block"` then stops the call.
+
+## Finding the skill
+
+- For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache.
+- When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
+- A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
+- Nested skills (`apps/web/.claude/skills`) are searched for at most 1 second, up to 8 levels down, and not in hidden folders. A nested skill past that loads without a prompt, and its load commands are blocked.
+- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, a worktree that loads the main checkout's skills, and custom skill paths in `plugin.json`. These load without a prompt, and their load commands are blocked because their files are not found.
+
+## What the summary means
+
+The summary is a text match, not a review:
+
+- "network" means a URL or `curl` appears in a file, not that the skill will call it.
+- "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count). A script that saves a file and runs it later shows up as network and scripts.
+- "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
+
+## Other cases
+
+- A skill with `disable-model-invocation: true` cannot go through the prompt, so its load commands only run from a trusted path.
+- A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
+- With `onFailure: "block"`, a missing `python3` blocks the Skill tool and every load command until it is fixed.
+- Besides the allowed versions, `allowed.json` keeps the last 50 calls that were asked about, to match a load command and the approval to your answer.
