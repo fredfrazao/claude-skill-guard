@@ -62,6 +62,7 @@ CODE_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", 
                  ".php", ".lua", ".ps1", ".psm1", ".bat", ".cmd", ".json", ".yaml", ".yml", ".toml"}
 TEXT_SUFFIXES = {"", ".md", ".mdx", ".markdown", ".txt", ".rst", ".html"} | CODE_SUFFIXES
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
+IGNORED_FILES = {".DS_Store"}  # written by Finder: not part of the skill, not hashed
 MAX_FILE_BYTES = 1_000_000  # larger files: the first 1 MB is scanned (all of it is hashed)
 MAX_FILES = 500  # text files scanned per skill
 MAX_TOTAL_BYTES = 10_000_000  # bytes scanned per skill
@@ -69,7 +70,7 @@ MAX_ENTRIES = 10_000  # files and folders walked per skill; past this the skill 
 MAX_HASH_BYTES = 200_000_000  # bytes hashed per skill; same
 # Claude Code stops a hook after its timeout (15 s here) and, without onFailure "block", carries on.
 # Past this budget the hooks stop reading and say so, so they always answer in time.
-TIME_BUDGET = 6.0
+TIME_BUDGET = 4.5  # one regex pass over 1 MB can take 3.5 s more on a slow machine
 _clock: list[float] = []  # set when a hook starts; empty when the module is used as a library (tests, export)
 
 
@@ -95,32 +96,66 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
         return False
 
 
+ANY_NAME = "\0any"  # a name: line that could not be read: it may be any name
+_FM_NAME = re.compile(r"^[\"']?name[\"']?[ \t]*:[ \t]*(.*?)[ \t]*\r?$", re.M)
+
+
 def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
+    """The frontmatter name, ANY_NAME when there is a name: line this cannot read (a comment, a YAML block),
+    None when there is none."""
     try:
-        head = decode(skill_md.open("rb").read(4000))
+        head = decode(skill_md.open("rb").read(65536))
     except OSError:
         return None
     m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---", head, re.S)
-    n = re.search(r"^name:[ \t]*['\"]?([^'\"\r\n]+?)['\"]?[ \t]*\r?$", m.group(1), re.M) if m else None
-    return n.group(1).strip() if n else None
+    n = _FM_NAME.search(m.group(1)) if m else None
+    if not n:
+        return None
+    value = re.sub(r"[ \t]+#.*$", "", n.group(1)).strip()
+    if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+        value = value[1:-1].strip()
+    if not value or value[0] in "|>&*!{[\"'":
+        return ANY_NAME
+    return value
 
 
 def _valid(part: str) -> bool:
-    return bool(NAME_RE.fullmatch(part))
+    """A skill or folder name from Claude Code: anything but a path. Spaces and accents are allowed."""
+    return bool(part) and part not in (".", "..") and not re.search(r"[/\\\x00-\x1f\x7f]", part)
 
 
 def _project_dirs() -> list[pathlib.Path]:
-    """The session's folder and its parents up to the repository root: Claude Code loads .claude/skills from all."""
+    """The session's folder and its parents up to the repository root: Claude Code loads .claude/skills from all.
+    Outside a repository, only the session's folder."""
     project = os.environ.get("CLAUDE_PROJECT_DIR")
     if not project:
         return []
     here = pathlib.Path(project)
-    out = [here]
-    for parent in list(here.parents)[:20]:
-        if (out[-1] / ".git").exists() or parent == HOME:
+    chain = [here, *list(here.parents)[:30]]
+    for i, d in enumerate(chain):
+        if (d / ".git").exists():
+            return chain[: i + 1]
+    return [here]
+
+
+def _nested_skill_dirs(skill: str) -> list[pathlib.Path]:
+    """Skills in .claude/skills folders below the project root (apps/web/.claude/skills/<skill>). Claude Code loads
+    them under their plain name once it works on files there, when no other skill has that name."""
+    roots = _project_dirs()
+    if not roots:
+        return []
+    top, found, seen = roots[-1], [], 0
+    for current, dirs, _ in os.walk(top):
+        seen += 1
+        if seen > 20_000 or out_of_time():
             break
-        out.append(parent)
-    return out
+        if pathlib.Path(current).relative_to(top).parts.__len__() >= 8:
+            dirs[:] = []
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and (not d.startswith(".") or d == ".claude"))
+        if os.path.basename(current) == ".claude" and pathlib.Path(current).parent not in roots:
+            found += _skills_in(pathlib.Path(current) / "skills", skill, True)
+            dirs[:] = []
+    return found
 
 
 def _plugin_roots(plugin: str) -> list[pathlib.Path]:
@@ -151,19 +186,20 @@ def _plugin_roots(plugin: str) -> list[pathlib.Path]:
 
 def _skills_in(base: pathlib.Path, skill: str, folder_name_counts: bool, names: tuple[str, ...] = ()) -> list[pathlib.Path]:
     """Skill folders in base that answer to `skill`: the folder of that name and any SKILL.md whose
-    frontmatter name is `skill`. In a plugin the frontmatter name replaces the folder name."""
+    frontmatter name is `skill` (or cannot be read). In a plugin the frontmatter name replaces the folder name."""
     found = []
+    wanted = (skill, *names, ANY_NAME)
     direct = base / skill  # the name is validated, so this stays in base even if it is a symlink
-    if direct.is_dir():
+    if (direct / "SKILL.md").is_file():
         own = _frontmatter_name(direct / "SKILL.md")
-        if folder_name_counts or own is None or own in (skill, *names):
+        if folder_name_counts or own is None or own in wanted:
             found.append(direct)
     try:
         candidates = sorted(base.glob("*/SKILL.md"))
     except OSError:
         candidates = []
     for md in candidates:
-        if _frontmatter_name(md) in (skill, *names):
+        if md.is_file() and _frontmatter_name(md) in wanted:
             found.append(md.parent)
     return found
 
@@ -185,6 +221,7 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
             [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill, True)],
             [f for f in [CLAUDE / "commands" / f"{skill}.md", *(p / ".claude" / "commands" / f"{skill}.md" for p in projects)]
              if f.is_file()],
+            _nested_skill_dirs(skill),
             [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill, True)],
         ]
         for tier in tiers:
@@ -220,7 +257,8 @@ def _walk(target: pathlib.Path):
     """Everything in the skill, in no particular order: (path, kind) with kind
       "file"  a text file the checks read;
       "other" a file only hashed (another suffix, or inside node_modules, .venv, .git...);
-      "leaves" a symlink out of the skill (reported, its target hashed, never followed);
+      "link"  a symlink that stays inside the skill (its target string is hashed; it is also followed);
+      "leaves" a symlink out of the skill (reported; a file target is read like Claude Code would);
       "unreadable" a folder that could not be listed; "truncated" when MAX_ENTRIES was reached.
     Symlinks are followed only when they stay inside the skill (or its plugin). A command is one .md file."""
     if target.is_file():
@@ -249,9 +287,13 @@ def _walk(target: pathlib.Path):
             if entries_seen > MAX_ENTRIES:
                 yield entry, "truncated"
                 return
-            if entry.is_symlink() and not _inside(entry, root):
-                yield entry, "leaves"
+            if entry.name in IGNORED_FILES:
                 continue
+            if entry.is_symlink():
+                if not _inside(entry, root):
+                    yield entry, "leaves"
+                    continue
+                yield entry, "link"  # where it points is part of the hash, even when its target was walked already
             skip = skipped or entry.name in SKIP_DIRS
             if entry.is_dir():
                 stack.append((entry, skip))
@@ -262,7 +304,10 @@ def _walk(target: pathlib.Path):
 def _files(directory: pathlib.Path):
     """Text files the checks read, and symlinks that leave the skill."""
     for entry, kind in _walk(directory):
-        if kind in ("file", "leaves"):
+        if kind == "leaves" and entry.is_file() and entry.suffix.lower() in TEXT_SUFFIXES:
+            yield entry, "file"  # Claude Code follows it, so it is read too
+            yield entry, "leaves"
+        elif kind in ("file", "leaves"):
             yield entry, kind
 
 

@@ -256,16 +256,16 @@ and what was found.
 - They only read the skill's own local files and make no network calls. Nothing in the skill is executed.
 - The concealment hook never blocks. The review hook asks, and you decide.
 - If the review fails, it still asks, and a load command does not run. If it crashes or times out, `onFailure: "block"` stops the call.
-- The review stops reading after 6 seconds, within the 15-second hook timeout. It then says what it did not read and asks about that version every time.
-- The SHA-256 covers every file of the skill in full: images, binaries, `node_modules`, and where a symlink out of the skill points. A change to any of them asks again.
+- The review stops reading after 4.5 seconds, within the 15-second hook timeout. It then says what it did not read and asks about that version every time.
+- The SHA-256 covers every file of the skill in full: images, binaries, `node_modules`, and where each symlink points. A change to any of them asks again. Finder's `.DS_Store` files are left out.
 - The only files written are in `~/.claude/skill-guard/`. Per allowed skill, `allowed.json` keeps:
   - the full SHA-256 and the date;
   - what that version could do: scripts, domains, risky actions with `file:line`, hidden instructions;
   - never the text of a credential-looking value.
 - It also keeps the last 50 calls that were asked about, to match a load command and the approval to your answer.
 - Skill names are checked before they are used in a path (no `.`, `..` or separators), so a crafted name cannot reach other folders.
-- A symlink inside the skill is followed only if it stays inside the skill or its plugin. One that points elsewhere is reported, not read.
-- The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read". File names in the prompt are cleaned of control characters.
+- A symlink that leaves the skill is reported. If it points to a file, that file is read and hashed, because Claude Code reads it too. If it points to a folder, it is not read, and that version is asked about each time.
+- The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed, listed under "Not read", and that version is asked about each time. File names in the prompt are cleaned of control characters.
 
 ## Limits
 
@@ -281,7 +281,11 @@ and what was found.
   - "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
 - For a plugin it reads the version in `~/.claude/plugins/installed_plugins.json`, or the newest folder in the plugin cache.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
-- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, and custom skill paths in `plugin.json`. A load command from one of these is blocked, because its files are not found.
+- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, a worktree that loads the main checkout's skills, and custom skill paths in `plugin.json`. These load without a prompt, and their load commands are blocked because their files are not found.
+- A skill with `disable-model-invocation: true` cannot go through the prompt, so its load commands only run from a trusted path.
+- A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
+- Reading takes about 0.6 seconds per MB of text, so a skill with several MB of text runs out of time and is asked about each time.
+- With `onFailure: "block"`, a missing `python3` blocks the Skill tool and every load command until it is fixed.
 - File permissions are not in the SHA-256: a browser cannot read them, and the site has to give the same hash.
 - `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
 

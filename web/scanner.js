@@ -31,10 +31,14 @@
   var SKIP = new Set(P.skipDirs);
   // Python's \s and str.split() also treat \x1c-\x1f and \x85 as whitespace.
   var WS = /[\s\x1c-\x1f\x85]/g, WS_RUN = /[\s\x1c-\x1f\x85]+/;
-  var decoder = new TextDecoder("utf-8");
+  var decoder = new TextDecoder("utf-8", { ignoreBOM: true });  // the BOM is dropped below, as in Python
+  var IGNORED = new Set(P.ignoredFiles);
 
   // Like decode() in Python: invalid bytes and U+FFFD dropped; TextDecoder already drops a leading BOM.
-  function decode(bytes) { return decoder.decode(bytes).replace(/�/g, ""); }
+  function decode(bytes) {
+    var text = decoder.decode(bytes).replace(/\uFFFD/g, "");
+    return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  }
 
   function utf8(text) { return new TextEncoder().encode(text); }
 
@@ -76,7 +80,8 @@
   function accepts(path) {
     var parts = path.split("/");
     for (var i = 0; i < parts.length - 1; i++) if (SKIP.has(parts[i])) return false;
-    return !SKIP.has(parts[parts.length - 1]) && TEXT.has(suffix(path));
+    var name = parts[parts.length - 1];
+    return !SKIP.has(name) && !IGNORED.has(name) && TEXT.has(suffix(path));
   }
 
   function textFiles(files) {
@@ -85,28 +90,29 @@
 
   // _files() order: depth-first with a stack; each folder's entries sorted, files yielded as they come.
   function walkOrder(files) {
-    var tree = { dirs: {}, files: {} };
+    // Object.create(null): a file or folder named "constructor" or "__proto__" is just a name here.
+    function node() { return { dirs: Object.create(null), files: Object.create(null) }; }
+    var tree = node();
     files.forEach(function (f) {
-      var parts = f.path.split("/"), node = tree;
-      for (var i = 0; i < parts.length - 1; i++) node = node.dirs[parts[i]] = node.dirs[parts[i]] || { dirs: {}, files: {} };
-      node.files[parts[parts.length - 1]] = f;
+      var parts = f.path.split("/"), node2 = tree;
+      for (var i = 0; i < parts.length - 1; i++) node2 = node2.dirs[parts[i]] = node2.dirs[parts[i]] || node();
+      node2.files[parts[parts.length - 1]] = f;
     });
     var out = [], stack = [tree];
     while (stack.length) {
-      var node = stack.pop();
-      var names = Object.keys(node.dirs).concat(Object.keys(node.files)).sort();
+      var cur = stack.pop();
+      var names = Object.keys(cur.dirs).concat(Object.keys(cur.files)).sort(byCodePoint);
       names.forEach(function (name) {
-        if (node.dirs[name]) stack.push(node.dirs[name]);
-        else out.push(node.files[name]);
+        if (cur.dirs[name]) stack.push(cur.dirs[name]);
+        else out.push(cur.files[name]);
       });
     }
     return out;
   }
-
   function frontmatter(files) {
     var md = files.find(function (f) { return f.path === "SKILL.md"; });
     if (!md) return {};
-    var head = decode(md.bytes).slice(0, 8000);
+    var head = decode(md.bytes.subarray(0, 65536));
     FRONTMATTER.lastIndex = 0;
     var m = FRONTMATTER.exec(head);
     if (!m) return {};
@@ -160,7 +166,7 @@
   // _inspect_one(): SHA-256 of every file, framed (kind, path length, path, the file's own SHA-256);
   // signals and domains from the text files only.
   async function inspect(files) {
-    var sorted = files.slice().sort(function (a, b) {
+    var sorted = files.filter(function (f) { return !IGNORED.has(f.path.split("/").pop()); }).sort(function (a, b) {
       var sa = a.path !== "SKILL.md", sb = b.path !== "SKILL.md";
       return sa !== sb ? (sa ? 1 : -1) : byCodePoint(a.path, b.path);
     });
@@ -188,7 +194,11 @@
       scanned++;
       scannedBytes += raw.length;
       if (scanned > P.maxFiles || scannedBytes > P.maxTotalBytes) {
-        if (!scanFull) { notes.push("text files after the first " + (scanned - 1) + " (only hashed)"); scanFull = true; }
+        if (!scanFull) {
+          notes.unshift("text files after the first " + (scanned - 1) + ": hashed, not checked");
+          scanFull = true;
+          complete = false;
+        }
         continue;
       }
       var text = decode(raw);

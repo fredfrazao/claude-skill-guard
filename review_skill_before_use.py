@@ -32,10 +32,11 @@ import pathlib
 import re
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
-    CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, _show, _walk, decode, out_of_time,
+    CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
     rel_name, scan, skill_dirs, start_clock,
 )
 
@@ -54,11 +55,12 @@ _FETCH = r"(?<![\w.-])\\?(?:curl|wget)(?![\w.-])"  # also /usr/bin/curl, ./curl 
 _DECODE = r"(?:\bbase64[ \t]+(?:-d\w*|--decode|-D)\b|\bxxd\b[^\n|;]{0,40}?[ \t]-[ps]*r[ps]*\b)"
 # What comes after `|` when the shell runs stdin: sh, bash, iex, or python/node with no script (`| python3 -`).
 _BIN = r"(?:/(?:usr/)?(?:local/)?bin/)?"
-_RUNS_STDIN = (r"(?:sudo[ \t]+(?:-[\w=:,.-]{1,40}[ \t]+(?:[\w.-]{1,40}[ \t]+)?){0,8})?"  # sudo -u root
-               r"(?:" + _BIN + r"(?:env|command|exec|busybox|xargs)[ \t]+(?:-[\w-]{1,20}[ \t]+){0,3}){0,2}" + _BIN
-               + r"(?:(?:ba|z|da|k)?sh\b|fish\b|iex\b|Invoke-Expression\b|\$\{?SHELL\b"
+_RUNS_STDIN = (r"(?:(?:sudo|doas)[ \t]+(?:-[\w=:,.-]{1,40}[ \t]+(?:[\w.-]{1,40}[ \t]+)?){0,8})?"  # sudo -u root
+               r"(?:" + _BIN + r"(?:env|command|exec|busybox|xargs|nohup|nice|stdbuf|time)[ \t]+(?:-[\w=-]{1,20}[ \t]+(?:\d{1,6}[ \t]+)?){0,3}){0,3}"
+               + _BIN + r"[\"'\\]?"
+               r"(?:(?:ba|z|da|k|a|c|tc|mk)?sh\b|fish\b|iex\b|Invoke-Expression\b|\$\{?SHELL\b"
                r"|python3?[ \t]+-c[ \t]+[^\n|]{0,100}?\bsys\.stdin\b"
-               r"|(?:python3?|node|perl|ruby)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#<>]|\d>)))")
+               r"|(?:python3?|node|perl|ruby|php)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#<>]|\d>)))")
 # PowerShell -EncodedCommand: -e, -ec, or any prefix of -EncodedCommand, then base64 (with a digit, +, / or =,
 # so a long plain word is not taken for it) or, after -ec/-en…, a $variable.
 _PS_SEP = r"(?:[ \t:]|[`\\]\r?\n)+[\"']?"
@@ -79,7 +81,7 @@ SIGNALS = [
     # A pipe into python/node counts only when it runs stdin (`| python3`), not `| python3 -m json.tool`.
     ("pipes a download into a shell", re.compile(
         r"(?:(?<![\w.-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|DownloadString)\b"
-        r"(?:[^\n;]|\\\r?\n){0,300}?\|[ \t]*" + _RUNS_STDIN
+        r"(?:[^\n;]|\\\r?\n){0,300}?\|&?[ \t]*" + _RUNS_STDIN
         + r"|\b(?:ba|z|da|k)?sh[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*" + _FETCH
         + r"|\b(?:ba|z|da|k)?sh[ \t]*<<<[ \t]*[\"']?(?:\$\(|`)[ \t]*" + _FETCH
         + r"|(?:\bsource|(?<![\w.])\.)[ \t]+<\([ \t]*" + _FETCH
@@ -124,15 +126,17 @@ SIGNALS = [
         r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----" + _S + r"+[A-Za-z0-9+/=]{40,}", re.A)),
 ]
 # The host of a URL: after any user@ part, a name with a dot or an IPv4 address.
-_DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.A)
+_DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.I | re.A)
 _FM = re.compile(r"---[ \t]*\r?\n(.*?)\r?\n---", re.S)
-# The skill's own name in the frontmatter is not something it does: blanked before the checks run.
-_NAME_LINE = re.compile(r"^(---[ \t]*\r?\n(?:(?!---)[^\n]*\n)*?)(name[ \t]*:[^\n]*)", re.A)
+# The skill's own name in the frontmatter is not something it does: blanked before the checks run, but only a
+# plain name inside a frontmatter that is closed (otherwise Claude Code reads the line as part of the body).
+_NAME_LINE = re.compile(r"^(---[ \t]*\r?\n(?:(?!---)[^\n]*\n)*?)(name[ \t]*:[ \t]*[\"']?[A-Za-z0-9][A-Za-z0-9._ -]{0,80}[\"']?[ \t]*)"
+                        r"(?=\r?\n(?:(?!---)[^\n]*\n)*?---)", re.A)
 
 
 def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
     try:
-        head = decode(skill_md.open("rb").read(8000)) if skill_md.is_file() else ""
+        head = decode(skill_md.open("rb").read(65536)) if skill_md.is_file() else ""
     except OSError:
         return {}
     m = _FM.match(head)
@@ -206,17 +210,25 @@ def _inspect_one(target: pathlib.Path) -> dict:
             notes.append("files after the first 10,000 entries")
             complete = False
             break
-        if kind in ("unreadable", "leaves"):
-            dest = ""
-            if kind == "leaves":
-                try:
-                    dest = os.readlink(path)
-                except OSError:
-                    dest = "?"
-            _record(digest, "link" if kind == "leaves" else kind, rel, hashlib.sha256(dest.encode("utf-8", "surrogateescape")).digest())
-            notes.append(f"{shown} (symlink out of the skill)" if kind == "leaves" else f"{shown} (folder could not be listed)")
-            complete = complete and kind == "leaves"
+        if kind == "unreadable":
+            _record(digest, kind, rel)
+            notes.append(f"{shown} (folder could not be listed)")
+            complete = False
             continue
+        if kind in ("link", "leaves"):
+            try:
+                dest = os.readlink(path)
+            except OSError:
+                dest = "?"
+            _record(digest, "link", rel, hashlib.sha256(dest.encode("utf-8", "surrogateescape")).digest())
+            if kind == "link":
+                continue  # its target is walked as part of the skill
+            if not path.is_file():  # a folder or nothing: Claude Code may read it, the check does not
+                notes.append(f"{shown} (symlink out of the skill, not read)")
+                complete = False
+                continue
+            notes.append(f"{shown} (symlink out of the skill, read)")
+            kind = "file" if path.suffix.lower() in TEXT_SUFFIXES else "other"
         if out_of_time():
             notes.append(f"files after the first {files}: the check ran out of time")
             complete = False
@@ -254,11 +266,12 @@ def _inspect_one(target: pathlib.Path) -> dict:
         scanned_bytes += len(head)
         if scanned > MAX_FILES or scanned_bytes > MAX_TOTAL_BYTES:
             if not scan_full:
-                notes.append(f"text files after the first {scanned - 1} (only hashed)")
+                notes.insert(0, f"text files after the first {scanned - 1}: hashed, not checked")
                 scan_full = True
+                complete = False  # what was not checked could do anything: ask about this version each time
             continue
         text = decode(head)
-        if rel == "SKILL.md" and target.is_dir() or target.is_file():
+        if rel == "SKILL.md" and target.is_dir():
             text = _NAME_LINE.sub(lambda m: m.group(1) + " " * len(m.group(2)), text, count=1)
         for label, pattern in SIGNALS:
             if label in signals:
@@ -449,13 +462,14 @@ def shell_command(payload: dict) -> None:
         return
     info = inspect(targets)
     state = _load(STATE)
-    allowed = state.get(name) if isinstance(state.get(name), dict) else None
-    if allowed and allowed.get("sha") == info["sha"] and info["complete"]:
+    # Matched by SHA, not by name: Claude may have called a plugin skill by its short name.
+    if info["complete"] and any(isinstance(v, dict) and v.get("sha") == info["sha"]
+                                for k, v in state.items() if not k.startswith("_")):
         return
-    call = str(payload.get("tool_use_id") or "")
+    call = str(payload.get("tool_use_id") or "")  # "<Skill call id>:preamble-0" in Claude Code 2.1.335
     for key, pending in _pending(state).items():
         if key and (call == key or call.startswith(key + ":")) and isinstance(pending, dict) \
-                and pending.get("name") == name and pending.get("sha") == info["sha"]:
+                and pending.get("sha") == info["sha"]:
             return
     _block_shell(f"skill-guard: '{_show(name)}' (sha256 {info['sha'][:12]}) has not been reviewed, so the commands "
                  "it runs while loading are blocked. Ask Claude to use the skill: the permission prompt shows what "
@@ -496,6 +510,9 @@ def main(payload: dict) -> None:
             if shown.get("sha") == info["sha"] and info["complete"]:
                 s[name] = {"sha": info["sha"], "date": datetime.date.today().isoformat(), "facts": facts(info, hits)}
         _update(record)
+        if shown.get("sha") != info["sha"]:
+            _emit({"systemMessage": f"skill-guard: '{_show(name)}' changed between the prompt and its use, so this "
+                                    "version was not recorded. It will be asked about again."})
         return
 
     info = inspect(targets)
@@ -505,9 +522,12 @@ def main(payload: dict) -> None:
         return
     if call:  # so the commands the skill runs while loading, and PostToolUse, can follow your answer
         def remember(s: dict) -> None:
-            pending = _pending(s)
-            pending[call] = {"name": name, "sha": info["sha"]}
-            s["_pending"] = dict(list(pending.items())[-MAX_PENDING:])
+            now = time.time()
+            pending = {k: v for k, v in _pending(s).items()  # a day is enough to answer a prompt
+                       if isinstance(v, dict) and now - float(v.get("at") or 0) < 86_400}
+            pending[call] = {"name": name, "sha": info["sha"], "at": now}
+            newest = sorted(pending.items(), key=lambda kv: float(kv[1].get("at") or 0))[-MAX_PENDING:]
+            s["_pending"] = dict(newest)
         _update(remember)
     _ask(summary(name, targets, info, before))
 
@@ -519,6 +539,8 @@ if __name__ == "__main__":
         _raw = sys.stdin.read()
         if '"PreSkillShellCommand"' in _raw:  # known even if the JSON below does not parse
             _event = "PreSkillShellCommand"
+        elif '"PreToolUse"' in _raw and '"Skill"' in _raw:
+            _event = "PreToolUse"
         _payload = json.loads(_raw)
         if isinstance(_payload, dict):
             _event = str(_payload.get("hook_event_name") or "PreToolUse")
