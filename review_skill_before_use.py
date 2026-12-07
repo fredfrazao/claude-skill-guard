@@ -61,6 +61,21 @@ SIGNALS = [
         r"|\b(?:ba|z|da|k)?sh[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*(?:curl|wget)\b"
         r"|\b(?:iex|Invoke-Expression)[ \t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
         r"|New-Object[ \t]+(?:System\.)?Net\.WebClient)\b", re.I)),
+    # Code fetched or decoded, then run: `eval "$(curl …)"`, `eval "$(… | base64 -d)"`,
+    # `… | base64 -d | sh`, `exec(base64.b64decode(…))`, `exec(urlopen(…).read())`, `eval(atob(…))`,
+    # PowerShell `-EncodedCommand`/`-enc <base64>` and `iex (… FromBase64String …)`.
+    # `eval "$(ssh-agent -s)"` or `eval "$(brew shellenv)"` do not count: nothing is fetched or decoded.
+    ("runs downloaded or decoded code", re.compile(
+        r"\beval[ \t]+[\"']?(?:\$\(|`)[^\n)`]*?(?:\b(?:curl|wget)\b|\bbase64[ \t]+(?:-d|--decode|-D)\b)"
+        r"|\b(?:ba|z|da|k)?sh[ \t]+-c[ \t]+[\"']?(?:\$\(|`)[^\n)`]*?\bbase64[ \t]+(?:-d|--decode|-D)\b"
+        r"|\bbase64[ \t]+(?:-d|--decode|-D)\b[^\n;]*?\|[ \t]*(?:sudo[ \t]+)?(?:(?:ba|z|da|k)?sh|python3?|node)\b"
+        r"|\b(?:exec|eval)[ \t]*\([ \t]*(?:compile[ \t]*\([ \t]*)?(?:(?:zlib|gzip|bz2|lzma)\.decompress[ \t]*\([ \t]*|marshal\.loads[ \t]*\([ \t]*)?"
+        r"(?:base64\.b64decode|base64\.b32decode|codecs\.decode|bytes\.fromhex|urllib\.request\.urlopen|urlopen"
+        r"|requests\.get|httpx\.get)\b"
+        r"|\b(?:eval|Function)[ \t]*\([ \t]*(?:atob|Buffer\.from)[ \t]*\("
+        r"|\beval[ \t]*\([ \t]*(?:await[ \t]*)?\(?[ \t]*(?:await[ \t]+)?fetch[ \t]*\("
+        r"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?[ \t]-(?:ec|e(?:n(?:c\w*)?)?)[ \t]+[\"']?[A-Za-z0-9+/]{16,}"
+        r"|\b(?:iex|Invoke-Expression)\b[^\n]*?FromBase64String", re.I)),
     ("reads credentials", re.compile(r"~/\.(?:ssh|aws|kube|netrc|config/gh)|\.env\b|credentials|keychain|"
                                      r"api[_-]?key|secret|token|password", re.I)),
     ("deletes or overwrites", re.compile(r"\brm\s+-[a-z]*[rf]|\bshutil\.rmtree\b|\bgit\s+(?:reset\s+--hard|push\s+--force|clean\s+-f)"

@@ -45,6 +45,11 @@
       "flags": "i"
     },
     {
+      "label": "runs downloaded or decoded code",
+      "source": "\\beval[ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]*?(?:\\b(?:curl|wget)\\b|\\bbase64[ \\t]+(?:-d|--decode|-D)\\b)|\\b(?:ba|z|da|k)?sh[ \\t]+-c[ \\t]+[\\\"']?(?:\\$\\(|`)[^\\n)`]*?\\bbase64[ \\t]+(?:-d|--decode|-D)\\b|\\bbase64[ \\t]+(?:-d|--decode|-D)\\b[^\\n;]*?\\|[ \\t]*(?:sudo[ \\t]+)?(?:(?:ba|z|da|k)?sh|python3?|node)\\b|\\b(?:exec|eval)[ \\t]*\\([ \\t]*(?:compile[ \\t]*\\([ \\t]*)?(?:(?:zlib|gzip|bz2|lzma)\\.decompress[ \\t]*\\([ \\t]*|marshal\\.loads[ \\t]*\\([ \\t]*)?(?:base64\\.b64decode|base64\\.b32decode|codecs\\.decode|bytes\\.fromhex|urllib\\.request\\.urlopen|urlopen|requests\\.get|httpx\\.get)\\b|\\b(?:eval|Function)[ \\t]*\\([ \\t]*(?:atob|Buffer\\.from)[ \\t]*\\(|\\beval[ \\t]*\\([ \\t]*(?:await[ \\t]*)?\\(?[ \\t]*(?:await[ \\t]+)?fetch[ \\t]*\\(|\\b(?:powershell|pwsh)(?:\\.exe)?\\b[^\\n]*?[ \\t]-(?:ec|e(?:n(?:c\\w*)?)?)[ \\t]+[\\\"']?[A-Za-z0-9+/]{16,}|\\b(?:iex|Invoke-Expression)\\b[^\\n]*?FromBase64String",
+      "flags": "i"
+    },
+    {
       "label": "reads credentials",
       "source": "~/\\.(?:ssh|aws|kube|netrc|config/gh)|\\.env\\b|credentials|keychain|api[_-]?key|secret|token|password",
       "flags": "i"
