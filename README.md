@@ -107,7 +107,7 @@ Each time, the hook:
    - the project's `.claude/skills`;
 2. scans the skill's text files for concealment phrases:
    - `SKILL.md`, references and docs (`.md`, `.txt`, `.rst`…);
-   - scripts and config (`.py`, `.sh`, `.js`, `.mjs`, `.ts`, `.rb`, `.pl`, `.ps1`, `.json`, `.yaml`…);
+   - scripts and config (`.py`, `.sh`, `.zsh`, `.js`, `.mjs`, `.ts`, `.rb`, `.pl`, `.php`, `.lua`, `.ps1`, `.bat`, `.json`, `.yaml`…);
 3. if it finds one, shows you a warning with the file, line and phrase, and tells Claude that those instructions do not apply.
 
 Example warning:

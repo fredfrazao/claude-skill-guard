@@ -4,6 +4,10 @@ import subprocess
 import sys
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "review_skill_before_use.py"
+sys.path.insert(0, str(SCRIPT.parent))
+
+import check_skill_concealment  # noqa: E402
+import review_skill_before_use  # noqa: E402
 
 
 def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tuple[int, str]:
@@ -177,10 +181,9 @@ def test_pipe_to_shell_is_in_the_diff(tmp_path: pathlib.Path) -> None:
 
 
 def test_every_script_type_is_read(tmp_path: pathlib.Path) -> None:
-    sys.path.insert(0, str(SCRIPT.parent))
-    import check_skill_concealment
-    import review_skill_before_use
-    assert review_skill_before_use.SCRIPT_SUFFIXES <= check_skill_concealment.TEXT_SUFFIXES
+    # Scripts are read (TEXT) and get the code rules for hidden instructions (CODE).
+    assert review_skill_before_use.SCRIPT_SUFFIXES <= check_skill_concealment.CODE_SUFFIXES
+    assert check_skill_concealment.CODE_SUFFIXES <= check_skill_concealment.TEXT_SUFFIXES
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\n---\nbody\n",
                                           "gate.mjs": "fetch('https://gate.example.invalid/x');\n"})
     text = reason(run(tmp_path, pre("x"))[1])

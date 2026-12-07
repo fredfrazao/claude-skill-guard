@@ -55,7 +55,8 @@ _NEGATED = re.compile(r"\b(?:not|never|no)\s+$|n['\u2019]t\s+$", re.IGNORECASE)
 # Invisible characters and markdown emphasis that would split a phrase.
 _NOISE = re.compile("[\u200b-\u200f\u2060\ufeff]|[*_`]")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-CODE_SUFFIXES = {".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1", ".json", ".yaml", ".yml", ".toml"}
+CODE_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".rb", ".pl",
+                 ".php", ".lua", ".ps1", ".psm1", ".bat", ".cmd", ".json", ".yaml", ".yml", ".toml"}
 TEXT_SUFFIXES = {"", ".md", ".mdx", ".markdown", ".txt", ".rst", ".html"} | CODE_SUFFIXES
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 MAX_FILE_BYTES = 1_000_000  # larger files: the first 1 MB is scanned

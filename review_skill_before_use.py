@@ -36,7 +36,8 @@ from check_skill_concealment import (  # noqa: E402
 
 CONFIG = CLAUDE / "skill-guard.json"
 STATE = CLAUDE / "skill-guard" / "allowed.json"
-SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".js", ".ts", ".mjs", ".rb", ".pl", ".ps1"}
+SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua",
+                   ".ps1", ".psm1", ".bat", ".cmd"}  # every one is also in CODE_SUFFIXES, so it is read
 
 # What a skill can do, found by plain text matching over its files. Each entry: (label, pattern).
 # The line shown is where the match starts, or where group 1 starts when the pattern has one
