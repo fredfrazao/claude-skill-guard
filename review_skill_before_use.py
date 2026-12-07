@@ -42,6 +42,13 @@ SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs"
 # What a skill can do, found by plain text matching over its files. Each entry: (label, pattern).
 # The line shown is where the match starts, or where group 1 starts when the pattern has one
 # (group 1 must end the match: the browser scanner finds it as match end minus its length).
+# Shared parts of the two "run it straight away" signals.
+_FETCH = r"(?<![\w./-])(?:curl|wget)(?![\w.-])"
+_DECODE = r"\bbase64[ \t]+(?:-d|--decode|-D)\b"
+# What comes after `|` when the shell runs stdin: sh, bash, iex, or python/node with no script (`| python3 -`).
+_RUNS_STDIN = (r"(?:sudo[ \t]+(?:-\S+[ \t]+)*)?(?:(?:ba|z|da|k)?sh\b|iex\b|Invoke-Expression\b"
+               r"|(?:python3?|node|perl|ruby)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#])))")
+
 SIGNALS = [
     ("runs shell when it loads", re.compile(r"!`[^`\n]+`")),
     # `hooks:` in the frontmatter: Claude Code runs those commands on its events (Stop, PreToolUse...)
@@ -52,30 +59,32 @@ SIGNALS = [
     ("installs software", re.compile(r"\b(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|cargo|gem|go)\s+(?:install|add|get)\b"
                                      r"|\bnpx\s|\buvx\s|\|\s*(?:ba|z)?sh\b", re.I)),
     # A download run straight away: `curl … | sh` (also across `\` line breaks and further pipes),
-    # `sh -c "$(curl …)"`, `bash <(curl …)`, `iwr … | iex`, `iex (iwr …)`. A pipe into python/node
-    # counts only when it runs stdin (`| python3`, `| python3 -`), not `| python3 -m json.tool`.
+    # `sh -c "$(curl …)"`, `bash <(curl …)`, `source <(curl …)`, `iwr … | iex`, `iex (iwr …)`.
+    # A pipe into python/node counts only when it runs stdin (`| python3`), not `| python3 -m json.tool`.
     ("pipes a download into a shell", re.compile(
-        r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?:[^\n;]|\\\n)*?\|[ \t]*"
-        r"(?:sudo[ \t]+(?:-\S+[ \t]+)*)?(?:(?:ba|z|da|k)?sh\b|iex\b|Invoke-Expression\b"
-        r"|(?:python3?|node|perl|ruby)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#])))"
-        r"|\b(?:ba|z|da|k)?sh[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*(?:curl|wget)\b"
+        r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?:[^\n;]|\\\r?\n){0,300}?\|[ \t]*" + _RUNS_STDIN
+        + r"|(?:\b(?:ba|z|da|k)?sh|\bsource|(?<![\w.])\.)[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*(?:curl|wget)\b"
         r"|\b(?:iex|Invoke-Expression)[ \t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
-        r"|New-Object[ \t]+(?:System\.)?Net\.WebClient)\b", re.I)),
-    # Code fetched or decoded, then run: `eval "$(curl …)"`, `eval "$(… | base64 -d)"`,
-    # `… | base64 -d | sh`, `exec(base64.b64decode(…))`, `exec(urlopen(…).read())`, `eval(atob(…))`,
-    # PowerShell `-EncodedCommand`/`-enc <base64>` and `iex (… FromBase64String …)`.
-    # `eval "$(ssh-agent -s)"` or `eval "$(brew shellenv)"` do not count: nothing is fetched or decoded.
+        r"|New-Object[ \t]+(?:System\.)?Net\.WebClient)\b", re.I | re.A)),
+    # Code fetched or decoded, then run: `eval "$(curl …)"`, `eval "$(… | base64 -d)"`, `python -c "$(curl …)"`,
+    # `… | base64 -d | sh`, `exec(marshal.loads(zlib.decompress(b64decode(…))))`, `exec(urlopen(…).read())`,
+    # `eval(atob(…))`, `eval(await fetch(…))`, PowerShell `-EncodedCommand <base64>` and `iex … FromBase64String`.
+    # `eval "$(ssh-agent -s)"` does not count: nothing is fetched or decoded. Gaps are capped at 300
+    # characters so a long line cannot make the scan slow (a hook that times out does not ask).
     ("runs downloaded or decoded code", re.compile(
-        r"\beval[ \t]+[\"']?(?:\$\(|`)[^\n)`]*?(?:\b(?:curl|wget)\b|\bbase64[ \t]+(?:-d|--decode|-D)\b)"
-        r"|\b(?:ba|z|da|k)?sh[ \t]+-c[ \t]+[\"']?(?:\$\(|`)[^\n)`]*?\bbase64[ \t]+(?:-d|--decode|-D)\b"
-        r"|\bbase64[ \t]+(?:-d|--decode|-D)\b[^\n;]*?\|[ \t]*(?:sudo[ \t]+)?(?:(?:ba|z|da|k)?sh|python3?|node)\b"
-        r"|\b(?:exec|eval)[ \t]*\([ \t]*(?:compile[ \t]*\([ \t]*)?(?:(?:zlib|gzip|bz2|lzma)\.decompress[ \t]*\([ \t]*|marshal\.loads[ \t]*\([ \t]*)?"
-        r"(?:base64\.b64decode|base64\.b32decode|codecs\.decode|bytes\.fromhex|urllib\.request\.urlopen|urlopen"
-        r"|requests\.get|httpx\.get)\b"
-        r"|\b(?:eval|Function)[ \t]*\([ \t]*(?:atob|Buffer\.from)[ \t]*\("
-        r"|\beval[ \t]*\([ \t]*(?:await[ \t]*)?\(?[ \t]*(?:await[ \t]+)?fetch[ \t]*\("
-        r"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?[ \t]-(?:ec|e(?:n(?:c\w*)?)?)[ \t]+[\"']?[A-Za-z0-9+/]{16,}"
-        r"|\b(?:iex|Invoke-Expression)\b[^\n]*?FromBase64String", re.I)),
+        r"(?<![\w.$])eval[ \t]+[\"']?(?:\$\(|`)[^\n)`]{0,300}?(?:" + _FETCH + "|" + _DECODE + ")"
+        r"|\b(?:ba|z|da|k)?sh[ \t]+-c[ \t]+[\"']?(?:\$\(|`)[^\n)`]{0,300}?" + _DECODE
+        + r"|\b(?:python3?|node|perl|ruby)[ \t]+-[ce][ \t]+[\"']?(?:\$\(|`)[^\n)`]{0,300}?(?:" + _FETCH + "|" + _DECODE + ")"
+        + "|" + _DECODE + r"[^\n;]{0,300}?\|[ \t]*" + _RUNS_STDIN
+        + r"|(?<![\w.$])(?:exec|eval)[ \t]*\([ \t]*(?:(?:compile|marshal\.loads|(?:zlib|gzip|bz2|lzma)\.decompress)[ \t]*\([ \t]*){0,3}"
+        r"(?:(?:base64\.)?(?:urlsafe_|standard_)?[ab](?:16|32|64|85)decode|codecs\.decode|bytes\.fromhex"
+        r"|(?:urllib\.request\.)?urlopen|(?:requests|httpx)\.(?:get|post))\b"
+        r"|(?<![\w.$])(?:eval|Function)[ \t]*\([ \t]*(?:atob|Buffer\.from)[ \t]*\("
+        r"|(?<![\w.$])eval[ \t]*\([ \t]*(?:await[ \t]*)?\(?[ \t]*(?:await[ \t]+)?fetch[ \t]*\("
+        r"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,300}?[ \t][-/]e(?:c|n|nc|nco|ncod|ncode|ncoded[a-z]*)?(?:[ \t:]|[`\\]\r?\n)+"
+        r"[\"']?(?:[A-Za-z0-9+/]{16,}={0,2}(?=[\"'` \t\r\n;)]|$)|\$\w)"
+        r"|\b(?:iex|Invoke-Expression)\b[^\n]{0,300}?FromBase64String|FromBase64String[^\n]{0,300}?\|[ \t]*(?:iex|Invoke-Expression)\b",
+        re.I | re.A)),
     ("reads credentials", re.compile(r"~/\.(?:ssh|aws|kube|netrc|config/gh)|\.env\b|credentials|keychain|"
                                      r"api[_-]?key|secret|token|password", re.I)),
     ("deletes or overwrites", re.compile(r"\brm\s+-[a-z]*[rf]|\bshutil\.rmtree\b|\bgit\s+(?:reset\s+--hard|push\s+--force|clean\s+-f)"

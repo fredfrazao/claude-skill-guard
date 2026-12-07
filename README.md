@@ -24,8 +24,8 @@ When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreT
   - runs its own hooks: a `hooks:` key in the frontmatter, whose commands Claude Code runs on events such as `Stop` for as long as the skill is active;
   - network;
   - installs software;
-  - pipes a download into a shell: `curl … | sh`, `wget … | bash`, `sh -c "$(curl …)"`, `iwr … | iex`, so the code runs without anyone reading it first. `curl … | python3 -m json.tool` does not count;
-  - runs downloaded or decoded code: `eval "$(curl …)"`, `… | base64 -d | sh`, `exec(base64.b64decode(…))`, `eval(atob(…))`, PowerShell `-EncodedCommand`. `eval "$(ssh-agent -s)"` does not count, because nothing is fetched or decoded;
+  - pipes a download into a shell: `curl … | sh`, `wget … | bash`, `sh -c "$(curl …)"`, `source <(curl …)`, `iwr … | iex`, so the code runs without anyone reading it first. `curl … | python3 -m json.tool` does not count;
+  - runs downloaded or decoded code: `eval "$(curl …)"`, `python3 -c "$(curl …)"`, `… | base64 -d | sh`, `exec(base64.b64decode(…))` (also inside `zlib` or `marshal`), `eval(atob(…))`, PowerShell `-EncodedCommand`. `eval "$(ssh-agent -s)"` does not count, because nothing is fetched or decoded;
   - reads credentials;
   - deletes or overwrites;
   - changes Claude's config;
@@ -248,7 +248,7 @@ and what was found.
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
 - The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
 - The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway. Its load commands still need a version you allowed, but the hooks in its frontmatter are not checked. Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
-- The summary is a text match, not a review. "network" means a URL or `curl` appears in a file, not that the skill will call it. "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count): a script that saves a file and runs it later shows up as network and scripts. "runs downloaded or decoded code" looks for the fetch or the decoding in the same expression as `eval`, `exec` or the shell.
+- The summary is a text match, not a review. "network" means a URL or `curl` appears in a file, not that the skill will call it. "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count): a script that saves a file and runs it later shows up as network and scripts. "runs downloaded or decoded code" looks for the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
 - For a plugin it scans the newest installed version only.
 - Not covered: legacy `.claude/commands`, managed skills, skills added with `--add-dir` or `--plugin-dir`, and custom skill paths in `plugin.json`.
 
