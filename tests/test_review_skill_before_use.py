@@ -957,6 +957,16 @@ def test_an_upper_case_md_suffix_counts_as_a_command(tmp_path: pathlib.Path) -> 
     assert "upper" in text and "lower" in text
 
 
+def test_an_exact_name_past_the_command_cap_is_still_described(tmp_path: pathlib.Path, monkeypatch) -> None:
+    root = tmp_path / "p"
+    skill(root, {".claude-plugin/plugin.json": "{}", "commands/zz.md": "---\ndescription: the exact one\n---\nok\n",
+                 **{f"commands/a{i}.md": "---\ndescription: filler\n---\nok\n" for i in range(30)}})
+    monkeypatch.setattr(review_skill_before_use, "MAX_COMMANDS", 10)
+    review_skill_before_use._FILES.clear(); review_skill_before_use._LOADED.clear(); review_skill_before_use._CUT.clear()
+    assert review_skill_before_use._described_by(root, "p:zz") == root / "commands/zz.md"
+    assert root in review_skill_before_use._CUT
+
+
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
     for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):

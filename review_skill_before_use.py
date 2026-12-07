@@ -210,25 +210,33 @@ def _is_file(path: pathlib.Path) -> bool:
 
 
 _FILES: dict = {}
+_CUT: set = set()  # plugins whose file list stopped early: an exact name is then checked on disk
+MAX_COMMANDS = 10_000
 
 
 def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Path]]:
     """Every .md file under commands/ (any case of the suffix, as Claude Code takes them) and every skill file
     under skills/, read once per plugin. Bounded by the entry cap and the time budget."""
     if target not in _FILES:
-        commands, skills = [], []
+        commands, skills, cut = [], [], False
         try:
+            # Symlinked folders are not walked here; their files are still hashed and read by _walk.
             for root, dirs, files in os.walk(target / "commands"):
                 dirs.sort()
-                for f in files:
+                for f in sorted(files):
                     if f.lower().endswith(".md"):
                         commands.append(pathlib.Path(root) / f)
-                if len(commands) > MAX_FILES * 20 or out_of_time():
+                    if len(commands) >= MAX_COMMANDS:
+                        break
+                if len(commands) >= MAX_COMMANDS or out_of_time():
+                    cut = True
                     break
             skills = sorted(f for f in target.glob("skills/*/*") if f.name.lower() == "skill.md" and _is_file(f))
         except OSError:
-            pass
+            cut = True
         _FILES[target] = (sorted(commands), skills)
+        if cut:
+            _CUT.add(target)
     return _FILES[target]
 
 
@@ -309,8 +317,12 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     command = [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / pathlib.Path(*sub, skill, "SKILL.md")]
     exact = command if sub else command + [folder]  # Claude Code lists plugin commands before plugin skills
     loaded = set(_plugin_files(target))  # a file Claude Code drops is never the one it loads
+
+    def kept(f: pathlib.Path) -> bool:  # past the cap the list is partial, so the disk decides
+        return _lexically_in(f, target) and (f in loaded or (target in _CUT and _is_file(f)))
+
     for f in exact if plugin else []:
-        if f in loaded and _lexically_in(f, target):
+        if kept(f):
             _EXACT.add(f)
             return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     matches = _name_matches(target, name)
@@ -318,7 +330,7 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
         return matches[0]
     folder_ok = not sub and _lexically_in(folder, target)  # "/" or ".." in a name: frontmatter names only
     for f in command:  # commands before skills, as Claude Code lists them
-        if f in loaded and _lexically_in(f, target):
+        if kept(f):
             return f
     if folder_ok and _is_file(folder) and _frontmatter_name(folder) in (None, skill):
         return folder
