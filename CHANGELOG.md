@@ -6,9 +6,14 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 
 - **New signal: runs downloaded or decoded code.** `eval "$(curl …)"`, `… | base64 -d | sh`, `exec(base64.b64decode(…))`, `eval(atob(…))`, PowerShell `-EncodedCommand` and `iex (… FromBase64String …)` are listed under "Can" with the file and the line.
 - An `eval` with nothing fetched or decoded is not flagged, so `eval "$(ssh-agent -s)"` and `eval "$(brew shellenv)"` stay quiet.
-- `source <(curl …)` and `. <(curl …)` now count as "pipes a download into a shell".
-- **Fix: long lines.** A crafted line could make a scan take many seconds, and a hook that times out does not ask. Every search is now bounded, and 200 KB of one keyword takes under a second.
-- The patterns use ASCII case folding in Python, as the browser does.
+- More forms of "pipes a download into a shell": `source <(curl …)`, `| sudo -u root bash`, `| env bash`, `| fish`, `sh <<< "$(curl …)"` and others.
+- **Fix: the SHA-256 covers every file in full.** Images, binaries, `node_modules`, bytes past 1 MB and symlink targets were left out, so they could change without a new prompt.
+- **Fix: approvals keep the full SHA-256.** Only 12 characters were kept, which a skill author could match with a second version. Skills you allowed before are asked about once more.
+- **Fix: only the version you saw is recorded.** A skill that changed between the prompt and its use, or that was never asked about, was recorded as allowed.
+- **Fix: a check that fails no longer lets a skill through.** The hooks set `onFailure: "block"`, stop reading after 6 seconds and still ask, and a state file that cannot be written no longer drops the prompt.
+- **Fix: the right skill is reviewed.** The plugin version comes from `installed_plugins.json`, and frontmatter names, nested skills (`/apps/web:deploy`) and `.claude/commands` are found. A load command whose skill is not found is blocked.
+- `` ```! `` blocks, `allowed-tools` as a YAML list, a quoted `hooks:` key and a file that starts with a BOM are read correctly. "network" no longer fires on the skill's own name.
+- Runs on Python 3.9, the `python3` that ships with macOS.
 
 ## 1.6.1 (2026-12-07)
 
@@ -27,7 +32,7 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 ## 1.4.0 (2026-12-03)
 
 - **What changed.** When a skill you allowed changes, the prompt starts with what the new version adds or drops.
-- **New signals:** sends data to a webhook, hides content (invisible or bidi characters, long base64), contains a credential-looking value.
+- **New signals.** Sends data to a webhook, hides content (invisible or bidi characters, long base64), contains a credential-looking value.
 - **Commands at load.** A skill's `` !`cmd` `` runs only for a version you allowed (`PreSkillShellCommand`, Claude Code 2.1.332 or newer).
 
 ## 1.3.1 (2026-12-03)
