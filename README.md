@@ -252,16 +252,7 @@ and what was found.
 
 ## Limits
 
-- It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
-- The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
-- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) gets the warning and no prompt; its load commands still need a version you allowed, and the hooks in its frontmatter are not checked.
-- Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
-- The summary is a text match: "network" means a URL or `curl` appears in a file, not that the skill will call it.
-- A plugin's skills are reviewed with the whole plugin, so a change anywhere in it asks again.
-- Managed skills and skills added with `--add-dir` or `--plugin-dir` are not covered. They load without a prompt, and their load commands are blocked.
-- `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
-
-Every limit, cap and edge case is in [docs/limits.md](docs/limits.md).
+What skill-guard does not cover, and where its checks stop: [docs/limits.md](docs/limits.md).
 
 ## Development
 
