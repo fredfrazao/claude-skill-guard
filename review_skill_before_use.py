@@ -202,6 +202,13 @@ def _namespace(md: pathlib.Path, target: pathlib.Path) -> tuple:
     return tuple(parts[1:-2] if md.name == "SKILL.md" else parts[1:-1])
 
 
+def _is_file(path: pathlib.Path) -> bool:
+    try:
+        return path.is_file()
+    except (OSError, ValueError):  # a name too long for the file system, or with a NUL in it
+        return False
+
+
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
     plugin, the skill or command of that name. A call with the plugin prefix takes the file of that exact name
@@ -214,10 +221,10 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     plugin, _, skill = name.lstrip("/").rpartition(":")
     sub = tuple(plugin.split(":")[1:])
     folder = target / "skills" / skill / "SKILL.md"
-    nested = target / "commands" / pathlib.Path(*sub, skill)
-    exact = [nested.with_name(f"{skill}.md"), nested / "SKILL.md"] if sub else [folder]
+    command = [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / pathlib.Path(*sub, skill, "SKILL.md")]
+    exact = command if sub else [folder]
     for f in exact if plugin else []:
-        if _lexically_in(f, target) and f.is_file():
+        if _lexically_in(f, target) and _is_file(f):
             return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     try:
         named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
@@ -232,14 +239,14 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
             continue  # a prefixed call reaches a frontmatter name only in its own sub-namespace
         if skill in (own, own.rpartition(":")[2]):
             return md
-    if folder_ok and folder.is_file() and _frontmatter_name(folder) in (None, skill):
+    if folder_ok and _is_file(folder) and _frontmatter_name(folder) in (None, skill):
         return folder
-    for f in [nested.with_name(f"{skill}.md"), nested / "SKILL.md"]:
-        if _lexically_in(f, target) and f.is_file():
+    for f in command:
+        if _lexically_in(f, target) and _is_file(f):
             return f
     if not sub and (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
         return target / "SKILL.md"
-    if folder_ok and folder.is_file():  # renamed by its frontmatter, but the folder is what was asked for
+    if folder_ok and _is_file(folder):  # renamed by its frontmatter, but the folder is what was asked for
         return folder
     return None
 

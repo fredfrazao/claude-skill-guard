@@ -806,10 +806,14 @@ def test_an_unreadable_manifest_source_does_not_hide_the_exact_override(tmp_path
 
 def test_a_name_cannot_point_the_description_out_of_the_plugin(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
-    skill(root, {"skills/o/SKILL.md": "---\ndescription: inside\n---\nok\n"})
+    skill(root, {"skills/o/SKILL.md": "---\ndescription: inside\n---\nok\n", ".claude-plugin/plugin.json": "{}"})
+    assert review_skill_before_use._is_plugin(root)
     (tmp_path / "o.md").write_text("---\ndescription: outside\n---\nok\n")
-    text = reason(run(tmp_path, pre(f"p:{tmp_path}:o"))[1])
-    assert "outside" not in text
+    (tmp_path / "o").mkdir()
+    (tmp_path / "o/SKILL.md").write_text("---\ndescription: outside\n---\nok\n")
+    for name in [f"p:{tmp_path}:o", "p:../../../../../o", f"p:sub:{tmp_path}/o", "p:" + "x" * 5000]:
+        found = review_skill_before_use._described_by(root, name)
+        assert found is None or review_skill_before_use._under(found, root), (name, found)
 
 
 def test_a_long_tool_list_keeps_the_note_on_the_unreadable_name(tmp_path: pathlib.Path) -> None:
