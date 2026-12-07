@@ -1,5 +1,12 @@
 # claude-skill-guard
 
+[![tests](https://github.com/fredfrazao/claude-skill-guard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/fredfrazao/claude-skill-guard/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/fredfrazao/claude-skill-guard)](https://github.com/fredfrazao/claude-skill-guard/releases/latest)
+[![license](https://img.shields.io/github/license/fredfrazao/claude-skill-guard)](LICENSE)
+[![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](#install)
+[![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)](#install)
+[![claude code 2.1.332+ for all checks](https://img.shields.io/badge/claude%20code-2.1.332%2B%20for%20all%20checks-d97757)](#install)
+
 Small Claude Code hooks for skills you did not write:
 
 - **Ask before a skill loads.** Before Claude loads a skill, you see what it does and choose whether it runs. When a skill you allowed changes, you see what changed.
@@ -133,6 +140,8 @@ Phrases split over two lines, wrapped in markdown emphasis or broken by invisibl
 ## Install
 
 Requirements: Claude Code and Python 3.10 or newer. Nothing else.
+
+The check on load commands needs Claude Code 2.1.332 or newer; older versions ignore it (see [Block commands at load](#block-commands-at-load)).
 
 Pick one of the two ways below, not both, or every warning shows up twice.
 
