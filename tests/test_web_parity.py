@@ -1,4 +1,6 @@
 """The browser scanner (web/scanner.js) must give the same result as the Python hooks on the same skill."""
+from __future__ import annotations
+
 import json
 import os
 import pathlib

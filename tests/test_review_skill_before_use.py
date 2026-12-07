@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import pathlib
 import subprocess
@@ -409,7 +411,7 @@ def test_big_skills_answer_in_time(tmp_path: pathlib.Path) -> None:
     start = time.monotonic()
     text = reason(run(tmp_path, pre("big"))[1])
     assert time.monotonic() - start < 10  # the hook timeout is 15 s
-    shell_out = run(tmp_path, shell("big"))[1]
+    shell_out = run(tmp_path, shell("big", call="toolu_other"))[1]
     assert blocked(shell_out) and time.monotonic() - start < 20
     assert text
 
