@@ -236,9 +236,14 @@ and what was found.
 ## Safety
 
 - They only read the skill's own local files and make no network calls. Nothing in the skill is executed.
-- The concealment hook never blocks. The review hook asks, and you decide. On any error both exit silently, so they cannot break a session.
+- The concealment hook never blocks. The review hook asks, and you decide.
+- On any error both exit silently, so they cannot break a session.
 - The one exception is a command a skill runs while it loads: if the check fails, that command does not run.
-- The only file written is `~/.claude/skill-guard/allowed.json`: per allowed skill, the SHA-256 prefix, the date and what that version could do (scripts, domains, risky actions with `file:line`, hidden instructions). It also keeps the last 50 calls that were asked about, to match a load command to your answer. It never stores the text of a credential-looking value.
+- The only file written is `~/.claude/skill-guard/allowed.json`. Per allowed skill it keeps:
+  - the SHA-256 prefix and the date;
+  - what that version could do: scripts, domains, risky actions with `file:line`, hidden instructions;
+  - never the text of a credential-looking value.
+- It also keeps the last 50 calls that were asked about, to match a load command to your answer.
 - Skill names are checked before they are used in a path (no `.`, `..` or separators), so a crafted name cannot reach other folders.
 - A symlink inside the skill is followed only if it stays inside the skill or its plugin. One that points elsewhere is reported, not read.
 - Scanning is bounded: the first 1 MB of each file, at most 500 files and 10 MB per skill. File names in the warning are cleaned of control characters.
@@ -247,8 +252,14 @@ and what was found.
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
 - The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
-- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway. Its load commands still need a version you allowed, but the hooks in its frontmatter are not checked. Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
-- The summary is a text match, not a review. "network" means a URL or `curl` appears in a file, not that the skill will call it. "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count): a script that saves a file and runs it later shows up as network and scripts. "runs downloaded or decoded code" looks for the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
+- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) does not go through `PreToolUse`, so you get the warning and no prompt; you chose it anyway.
+  - Its load commands still need a version you allowed.
+  - The hooks in its frontmatter are not checked.
+- Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
+- The summary is a text match, not a review:
+  - "network" means a URL or `curl` appears in a file, not that the skill will call it;
+  - "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count). A script that saves a file and runs it later shows up as network and scripts;
+  - "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
 - For a plugin it scans the newest installed version only.
 - Not covered: legacy `.claude/commands`, managed skills, skills added with `--add-dir` or `--plugin-dir`, and custom skill paths in `plugin.json`.
 

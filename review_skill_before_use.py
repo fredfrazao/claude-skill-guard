@@ -42,12 +42,19 @@ SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs"
 # What a skill can do, found by plain text matching over its files. Each entry: (label, pattern).
 # The line shown is where the match starts, or where group 1 starts when the pattern has one
 # (group 1 must end the match: the browser scanner finds it as match end minus its length).
-# Shared parts of the two "run it straight away" signals.
-_FETCH = r"(?<![\w./-])(?:curl|wget)(?![\w.-])"
-_DECODE = r"\bbase64[ \t]+(?:-d|--decode|-D)\b"
+# Shared parts of the two "run it straight away" signals. Every repeat is bounded, so a long line
+# cannot make the scan slow: a hook that times out does not ask.
+_FETCH = r"(?<![\w.-])(?:curl|wget)(?![\w.-])"  # also /usr/bin/curl and ./curl, not my-curl-tool or curl.env
+_DECODE = r"\bbase64[ \t]+(?:-d\w*|--decode|-D)\b"
 # What comes after `|` when the shell runs stdin: sh, bash, iex, or python/node with no script (`| python3 -`).
-_RUNS_STDIN = (r"(?:sudo[ \t]+(?:-\S+[ \t]+)*)?(?:(?:ba|z|da|k)?sh\b|iex\b|Invoke-Expression\b"
-               r"|(?:python3?|node|perl|ruby)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#])))")
+_RUNS_STDIN = (r"(?:sudo[ \t]+(?:-[\w=:,.-]{1,40}[ \t]+){0,8})?(?:env[ \t]+)?(?:/(?:usr/)?(?:local/)?bin/)?"
+               r"(?:(?:ba|z|da|k)?sh\b|iex\b|Invoke-Expression\b"
+               r"|(?:python3?|node|perl|ruby)(?:[ \t]+-(?![\w-]))?(?=[ \t]*(?:\r?\n|$|[;&|)#<>]|\d>)))")
+# PowerShell -EncodedCommand: -e, -ec, or any prefix of -EncodedCommand, then base64 (with a digit, +, / or =,
+# so a long plain word is not taken for it) or, after -ec/-en…, a $variable.
+_PS_SEP = r"(?:[ \t:]|[`\\]\r?\n)+[\"']?"
+_PS_B64 = r"(?=[A-Za-z]{0,400}[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?=[\"'` \t\r\n;)|>&},.]|$)"
+_PS_LONG = r"(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)(?![\w-])"
 
 SIGNALS = [
     ("runs shell when it loads", re.compile(r"!`[^`\n]+`")),
@@ -62,27 +69,28 @@ SIGNALS = [
     # `sh -c "$(curl …)"`, `bash <(curl …)`, `source <(curl …)`, `iwr … | iex`, `iex (iwr …)`.
     # A pipe into python/node counts only when it runs stdin (`| python3`), not `| python3 -m json.tool`.
     ("pipes a download into a shell", re.compile(
-        r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?:[^\n;]|\\\r?\n){0,300}?\|[ \t]*" + _RUNS_STDIN
-        + r"|(?:\b(?:ba|z|da|k)?sh|\bsource|(?<![\w.])\.)[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*(?:curl|wget)\b"
-        r"|\b(?:iex|Invoke-Expression)[ \t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
+        r"(?:(?<![\w.-])(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)|DownloadString)\b"
+        r"(?:[^\n;]|\\\r?\n){0,300}?\|[ \t]*" + _RUNS_STDIN
+        + r"|\b(?:ba|z|da|k)?sh[ \t]+(?:-c[ \t]+)?[\"']?(?:\$\(|<\(|`)[ \t]*" + _FETCH
+        + r"|(?:\bsource|(?<![\w.])\.)[ \t]+<\([ \t]*" + _FETCH
+        + r"|\b(?:iex|Invoke-Expression)[ \t(]+(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod"
         r"|New-Object[ \t]+(?:System\.)?Net\.WebClient)\b", re.I | re.A)),
     # Code fetched or decoded, then run: `eval "$(curl …)"`, `eval "$(… | base64 -d)"`, `python -c "$(curl …)"`,
     # `… | base64 -d | sh`, `exec(marshal.loads(zlib.decompress(b64decode(…))))`, `exec(urlopen(…).read())`,
     # `eval(atob(…))`, `eval(await fetch(…))`, PowerShell `-EncodedCommand <base64>` and `iex … FromBase64String`.
-    # `eval "$(ssh-agent -s)"` does not count: nothing is fetched or decoded. Gaps are capped at 300
-    # characters so a long line cannot make the scan slow (a hook that times out does not ask).
+    # `eval "$(ssh-agent -s)"` does not count: nothing is fetched or decoded. Gaps stop at 300 characters.
     ("runs downloaded or decoded code", re.compile(
         r"(?<![\w.$])eval[ \t]+[\"']?(?:\$\(|`)[^\n)`]{0,300}?(?:" + _FETCH + "|" + _DECODE + ")"
         r"|\b(?:ba|z|da|k)?sh[ \t]+-c[ \t]+[\"']?(?:\$\(|`)[^\n)`]{0,300}?" + _DECODE
         + r"|\b(?:python3?|node|perl|ruby)[ \t]+-[ce][ \t]+[\"']?(?:\$\(|`)[^\n)`]{0,300}?(?:" + _FETCH + "|" + _DECODE + ")"
         + "|" + _DECODE + r"[^\n;]{0,300}?\|[ \t]*" + _RUNS_STDIN
-        + r"|(?<![\w.$])(?:exec|eval)[ \t]*\([ \t]*(?:(?:compile|marshal\.loads|(?:zlib|gzip|bz2|lzma)\.decompress)[ \t]*\([ \t]*){0,3}"
+        + r"|(?<![\w.$])(?:exec|eval)[ \t]*\([ \t]*(?:(?:compile|marshal\.loads|(?:zlib|gzip|bz2|lzma)\.decompress)[ \t]*\([ \t]*){0,4}"
         r"(?:(?:base64\.)?(?:urlsafe_|standard_)?[ab](?:16|32|64|85)decode|codecs\.decode|bytes\.fromhex"
         r"|(?:urllib\.request\.)?urlopen|(?:requests|httpx)\.(?:get|post))\b"
         r"|(?<![\w.$])(?:eval|Function)[ \t]*\([ \t]*(?:atob|Buffer\.from)[ \t]*\("
         r"|(?<![\w.$])eval[ \t]*\([ \t]*(?:await[ \t]*)?\(?[ \t]*(?:await[ \t]+)?fetch[ \t]*\("
-        r"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,300}?[ \t][-/]e(?:c|n|nc|nco|ncod|ncode|ncoded[a-z]*)?(?:[ \t:]|[`\\]\r?\n)+"
-        r"[\"']?(?:[A-Za-z0-9+/]{16,}={0,2}(?=[\"'` \t\r\n;)]|$)|\$\w)"
+        r"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,300}?[ \t][-/]e(?:" + _PS_LONG + _PS_SEP + r"(?:" + _PS_B64 + r"|\$\w)"
+        + r"|(?![\w-])" + _PS_SEP + _PS_B64 + ")"
         r"|\b(?:iex|Invoke-Expression)\b[^\n]{0,300}?FromBase64String|FromBase64String[^\n]{0,300}?\|[ \t]*(?:iex|Invoke-Expression)\b",
         re.I | re.A)),
     ("reads credentials", re.compile(r"~/\.(?:ssh|aws|kube|netrc|config/gh)|\.env\b|credentials|keychain|"
