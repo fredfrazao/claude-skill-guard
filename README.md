@@ -1,5 +1,11 @@
 # claude-skill-guard
 
+[![tests](https://github.com/fredfrazao/claude-skill-guard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/fredfrazao/claude-skill-guard/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/fredfrazao/claude-skill-guard)](https://github.com/fredfrazao/claude-skill-guard/releases/latest)
+[![license](https://img.shields.io/github/license/fredfrazao/claude-skill-guard)](LICENSE)
+![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
+
 Small Claude Code hooks for skills you did not write:
 
 - **Ask before a skill loads.** Before Claude loads a skill, you see what it does and choose whether it runs. When a skill you allowed changes, you see what changed.
