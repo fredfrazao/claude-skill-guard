@@ -209,21 +209,47 @@ def _is_file(path: pathlib.Path) -> bool:
         return False
 
 
+_FILES: dict = {}
+
+
+def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Path]]:
+    """Every .md file under commands/ (any case of the suffix, as Claude Code takes them) and every skill file
+    under skills/, read once per plugin. Bounded by the entry cap and the time budget."""
+    if target not in _FILES:
+        commands, skills = [], []
+        try:
+            for root, dirs, files in os.walk(target / "commands"):
+                dirs.sort()
+                for f in files:
+                    if f.lower().endswith(".md"):
+                        commands.append(pathlib.Path(root) / f)
+                if len(commands) > MAX_FILES * 20 or out_of_time():
+                    break
+            skills = sorted(f for f in target.glob("skills/*/*") if f.name.lower() == "skill.md" and _is_file(f))
+        except OSError:
+            pass
+        _FILES[target] = (sorted(commands), skills)
+    return _FILES[target]
+
+
+_LOADED: dict = {}
+
+
 def _plugin_files(target: pathlib.Path) -> list[pathlib.Path]:
     """The command and skill files Claude Code loads from a plugin, commands first. A folder under commands/
-    with a SKILL.md gives only that file: Claude Code drops what sits beside it and below it."""
-    try:
-        commands = sorted(target.glob("commands/**/*.md"))
-        skills = sorted(target.glob("skills/*/SKILL.md"))
-    except OSError:
-        return []
+    with a SKILL.md gives only that file: Claude Code drops what sits beside it and below it. A symlinked
+    SKILL.md does not count, as Claude Code checks the entry type without following links."""
+    if target in _LOADED:
+        return _LOADED[target]
+    commands, skills = _md_files(target)
     base = target / "commands"
     has_skill: dict = {}
 
     def skill_md(d: pathlib.Path):
         if d not in has_skill:
             try:
-                has_skill[d] = next((e for e in d.iterdir() if e.name.lower() == "skill.md" and e.is_file()), None)
+                has_skill[d] = next((e for e in sorted(d.iterdir()) if e.name.lower() == "skill.md"
+                                     and not e.is_symlink() and e.is_file()), None)
             except OSError:
                 has_skill[d] = None
         return has_skill[d]
@@ -239,7 +265,8 @@ def _plugin_files(target: pathlib.Path) -> list[pathlib.Path]:
             d = d.parent
         if not dropped:
             kept.append(md)
-    return kept + skills
+    _LOADED[target] = kept + skills
+    return _LOADED[target]
 
 
 def _name_matches(target: pathlib.Path, name: str) -> list[pathlib.Path]:
@@ -250,6 +277,8 @@ def _name_matches(target: pathlib.Path, name: str) -> list[pathlib.Path]:
     plugin, _, skill = name.lstrip("/").rpartition(":")
     out = []
     for md in _plugin_files(target):
+        if out_of_time():
+            break
         own = _frontmatter_name(md)
         if own is None or own == ANY_NAME:
             continue
@@ -260,6 +289,9 @@ def _name_matches(target: pathlib.Path, name: str) -> list[pathlib.Path]:
         elif skill in (own, own.rpartition(":")[2]):
             out.append(md)
     return out
+
+
+_EXACT: set = set()  # files that won by their exact name: Claude Code loads them before any frontmatter name
 
 
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
@@ -276,15 +308,17 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     folder = target / "skills" / skill / "SKILL.md"
     command = [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / pathlib.Path(*sub, skill, "SKILL.md")]
     exact = command if sub else command + [folder]  # Claude Code lists plugin commands before plugin skills
+    loaded = set(_plugin_files(target))  # a file Claude Code drops is never the one it loads
     for f in exact if plugin else []:
-        if _lexically_in(f, target) and _is_file(f):
+        if f in loaded and _lexically_in(f, target):
+            _EXACT.add(f)
             return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
     matches = _name_matches(target, name)
     if matches:
         return matches[0]
     folder_ok = not sub and _lexically_in(folder, target)  # "/" or ".." in a name: frontmatter names only
     for f in command:  # commands before skills, as Claude Code lists them
-        if _lexically_in(f, target) and _is_file(f):
+        if f in loaded and _lexically_in(f, target):
             return f
     if folder_ok and _is_file(folder) and _frontmatter_name(folder) in (None, skill):
         return folder
@@ -310,7 +344,8 @@ def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Pat
         if not _is_plugin(t):
             continue
         try:
-            files = sorted(t.glob("skills/*/SKILL.md")) + sorted(t.glob("commands/**/*.md"))
+            commands, skills = _md_files(t)
+            files = skills + commands
         except OSError:
             continue
         cut = cut or len(files) > 2000
@@ -562,7 +597,8 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     described = next((d for d in (_described_by(t, name) for t in targets) if d), None)
     fm = _frontmatter(described) if described else {}
     # Several frontmatter names give this name: Claude Code sorts them in a way the guard does not repeat.
-    rivals = next((m[1:] for m in (_name_matches(t, name) for t in targets) if described in m), [])[:3]
+    rivals = next(([x for x in m if x != described] for m in (_name_matches(t, name) for t in targets)
+                   if described in m and described not in _EXACT), [])
     lines = [f"Skill guard: review '{_show(name)}' before Claude loads it."]
     hits = [h for t in targets for h in scan(t)[0]]
     old_sha = str(before.get("sha", "?")) if before else ""
@@ -600,12 +636,16 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         lines.append("allowed-tools: unknown (the skill's own file was not found)")
     else:
         lines.append(f"allowed-tools: {own_tools}" if own_tools else "allowed-tools: not set (asks per tool as usual)")
-    for r in rivals:
+    for r in rivals[:3]:
         rfm = _frontmatter(r)
         root = next((t for t in targets if _under(r, t)), r.parent)
         lines.append(f"Or, if Claude Code picks {_show(rel_name(r, root), 80)} for this name: "
                      f"says {_show(rfm.get('description') or 'nothing', 100)}; "
                      f"allowed-tools: {_show(rfm['allowed-tools'], 100) if rfm.get('allowed-tools') else 'not set'}")
+    if len(rivals) > 3:
+        more = sorted({str(_frontmatter(r).get("allowed-tools") or "not set") for r in rivals[3:]})
+        lines.append(f"And {len(rivals) - 3} more files take this name; their allowed-tools: "
+                     f"{_show('; '.join(more), 160)}")
     if info["scripts"]:
         lines.append(f"Scripts: {_list(info['scripts'], 5)}")
     if info["signals"]:

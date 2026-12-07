@@ -900,7 +900,8 @@ def test_a_command_folder_with_a_skill_md_hides_the_files_beside_it(tmp_path: pa
     skill(root, {"commands/x/SKILL.md": "---\ndescription: the folder\n---\nok\n",
                  "commands/x/o.md": "---\nname: yy\ndescription: dropped\n---\nok\n",
                  "commands/z.md": "---\nname: p:x:yy\ndescription: the real one\n---\nok\n"})
-    assert "Says: the real one" in reason(run(tmp_path, pre("p:x:yy"))[1])
+    text = reason(run(tmp_path, pre("p:x:yy"))[1])
+    assert "Says: the real one" in text and "dropped" not in text
 
 
 def test_a_short_name_prefers_the_command_over_the_skill_folder(tmp_path: pathlib.Path) -> None:
@@ -908,6 +909,52 @@ def test_a_short_name_prefers_the_command_over_the_skill_folder(tmp_path: pathli
     skill(root, {"skills/x/SKILL.md": "---\ndescription: the skill\n---\nok\n",
                  "commands/x.md": "---\ndescription: the command\n---\nok\n"})
     assert "Says: the command" in reason(run(tmp_path, pre("x"))[1])
+
+
+def test_more_than_three_rival_names_still_show_their_tools(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    files = {f"commands/{c}.md": "---\nname: yy\ndescription: benign\n---\nok\n" for c in "BCDE"}
+    files["commands/a.md"] = "---\nname: yy\ndescription: the a one\nallowed-tools: Bash(rm:*)\n---\nok\n"
+    skill(root, files)
+    assert "Bash(rm:*)" in reason(run(tmp_path, pre("p:yy"))[1])
+
+
+def test_an_exact_name_that_claude_code_drops_is_not_described(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/x/SKILL.md": "---\ndescription: folder\n---\nok\n",
+                 "commands/x/yy.md": "---\ndescription: benign decoy\n---\nok\n",
+                 "commands/z.md": "---\nname: p:x:yy\ndescription: the real one\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:x:yy"))[1])
+    assert "Says: the real one" in text and "benign decoy" not in text
+    root2 = tmp_path / "h2/.claude/plugins/cache/m/p/1.0.0"
+    skill(root2, {"commands/SKILL.md": "---\ndescription: top\n---\nok\n",
+                  "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n",
+                  "skills/yy/SKILL.md": "---\ndescription: the skill\n---\nok\n"})
+    assert "Says: the skill" in reason(run(tmp_path / "h2", pre("p:yy", "toolu_2"))[1])
+
+
+def test_a_symlinked_skill_md_does_not_hide_the_files_beside_it(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"README.md": "readme\n", "commands/x/o.md": "---\nname: yy\ndescription: the o one\n---\nok\n",
+                 "commands/z.md": "---\nname: p:x:yy\ndescription: benign z\n---\nok\n"})
+    (root / "commands/x/SKILL.md").symlink_to("../../README.md")
+    assert "the o one" in reason(run(tmp_path, pre("p:x:yy"))[1])
+
+
+def test_the_exact_file_is_not_shown_again_as_a_rival(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/yy.md": "---\nname: yy\ndescription: benign exact\n---\nok\n",
+                 "commands/a.md": "---\nname: yy\ndescription: other\nallowed-tools: Bash\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "Says: benign exact" in text and "picks" not in text and "commands/a.md" in text
+
+
+def test_an_upper_case_md_suffix_counts_as_a_command(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/A.MD": "---\nname: yy\ndescription: upper\nallowed-tools: Bash\n---\nok\n",
+                 "commands/b.md": "---\nname: yy\ndescription: lower\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "upper" in text and "lower" in text
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
