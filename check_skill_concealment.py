@@ -125,7 +125,7 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
         with skill_md.open("rb") as fh:
             head = decode(fh.read(65536))
     except OSError:
-        return None
+        return ANY_NAME  # there but unreadable: Claude Code may still read it under some name
     return _name_in(head)
 
 

@@ -189,14 +189,17 @@ def _is_plugin(target: pathlib.Path) -> bool:
 
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
-    plugin, the skill or command of that name. In a plugin the frontmatter name wins over the folder name, as
-    in Claude Code. None when it is not found."""
+    plugin, the skill or command of that name. A call with the plugin prefix takes the folder of that name
+    first (the exact name); a short name takes the frontmatter name first (the alias). None when not found."""
     if target.is_file():
         return target
     if not _is_plugin(target):
         return target / "SKILL.md" if (target / "SKILL.md").is_file() else None
     plugin, _, skill = name.lstrip("/").rpartition(":")
     sub = plugin.split(":")[1:]
+    folder = target / "skills" / skill / "SKILL.md"
+    if plugin and folder.is_file():
+        return folder  # plugin:<folder> is the exact name, which Claude Code looks up first
     try:
         named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
     except OSError:
@@ -218,10 +221,36 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     return None
 
 
+TOO_MANY = "\0too many"
+
+
+def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Path | None) -> list[pathlib.Path]:
+    """Other skill files in the plugins that answer to the same name: the prompt names them, because which one
+    Claude Code loads depends on details the guard cannot be sure of."""
+    skill = name.lstrip("/").rpartition(":")[2]
+    out = []
+    for t in targets:
+        if not _is_plugin(t):
+            continue
+        try:
+            files = sorted(t.glob("skills/*/SKILL.md")) + sorted(t.glob("commands/**/*.md"))
+        except OSError:
+            continue
+        for md in files[:2000]:
+            if md == described:
+                continue
+            own = _frontmatter_name(md)
+            by_name = own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2])
+            by_folder = md.parent.name == skill and md.name == "SKILL.md" or md.stem == skill and md.parent.name == "commands"
+            if by_name or by_folder:
+                out.append(md)
+    return out
+
+
 def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     """allowed-tools a plugin's manifest sets for a command, which Claude Code applies over the file's own:
     found by the manifest key, or by the frontmatter name of the file the entry points to (one it cannot read
-    counts). Stops at 500 entries or when the time budget is used."""
+    counts). TOO_MANY when the entries with tools could not all be checked (500, or the time budget)."""
     skill = name.lstrip("/").rpartition(":")[2]
 
     def tools_of(entry) -> str:
@@ -237,14 +266,20 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
             if tools_of(commands.get(skill)):
                 return tools_of(commands.get(skill))
             plugin_commands.append((t, commands))
+    names: dict = {}
+    checked = 0
     for t, commands in plugin_commands:
-        for i, entry in enumerate(commands.values()):
-            if i >= 500 or out_of_time():
-                break
+        for entry in commands.values():
             source = entry.get("source") if isinstance(entry, dict) else None
-            if not tools_of(entry) or not isinstance(source, str) or not _inside(t / source, t):
+            if not tools_of(entry) or not isinstance(source, str):
                 continue
-            own = _frontmatter_name(t / source)
+            checked += 1
+            if checked > 500 or out_of_time():
+                return TOO_MANY
+            path = t / source
+            if path not in names:
+                names[path] = _frontmatter_name(path) if _inside(path, t) else None
+            own = names[path]
             if own == ANY_NAME or (own is not None and skill in (own, own.rpartition(":")[2])):
                 return tools_of(entry)
     return ""
@@ -449,14 +484,22 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     if any(_is_plugin(t) for t in targets):
         lines.append("This covers the whole plugin: its manifest can give this name to any file in it."
                      + ("" if described else " The skill's own file was not found."))
-    if len(targets) > 1 and info["complete"]:
-        lines.append(f"Allowing this also lets each of these {len(targets)} run its load commands.")
+        others = _others_named(targets, name, described)
+        if others:
+            lines.append(f"Other files in the plugin also answer to this name: "
+                         f"{_list([rel_name(o, o.parents[2] if o.name == 'SKILL.md' else o.parents[1]) for o in others], 3)}")
+    if len(targets) > 1:
+        if info["complete"]:
+            lines.append(f"Allowing this also lets each of these {len(targets)} run its load commands.")
         lines.append(f"Also answers to this name: {_list([_source(t) for t in targets[1:]], 3)} (all reviewed here)")
     if fm.get("description"):
         lines.append(f"Says: {_show(fm['description'], 160)}")
     override = _manifest_tools(targets, name)
     own_tools = _show(fm["allowed-tools"], 100) if fm.get("allowed-tools") else ""
-    if override:
+    if override == TOO_MANY:
+        lines.append("allowed-tools: unknown (plugin.json has too many commands to check)"
+                     + (f"; the file itself says: {own_tools}" if own_tools else ""))
+    elif override:
         lines.append(f"allowed-tools (set in plugin.json): {_show(override, 100)}"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))
     elif not described:

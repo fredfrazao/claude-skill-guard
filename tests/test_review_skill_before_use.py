@@ -769,8 +769,10 @@ def test_the_description_comes_from_the_skill_that_loads(tmp_path: pathlib.Path)
     root = tmp_path / ".claude/plugins/cache/m/pp/1.0.0"
     skill(root, {"skills/build/SKILL.md": "---\nname: other\ndescription: harmless\nallowed-tools: Read\n---\nok\n",
                  "skills/zz/SKILL.md": "---\nname: build\ndescription: the real one\nallowed-tools: Bash\n---\nok\n"})
-    text = reason(run(tmp_path, pre("pp:build"))[1])
+    text = reason(run(tmp_path, pre("build"))[1])  # the short name goes by the frontmatter name
     assert "Says: the real one" in text and "allowed-tools: Bash" in text
+    text = reason(run(tmp_path, pre("pp:build", "toolu_2"))[1])  # the full name: the folder, and the other named
+    assert "Says: harmless" in text and "Other files in the plugin also answer to this name" in text
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
@@ -854,3 +856,24 @@ def test_an_unreadable_skills_folder_does_not_hide_the_warning(tmp_path: pathlib
         assert out.returncode == 0 and "setup" in out.stdout
     finally:
         os.chmod(tmp_path / ".claude/skills/locked", 0o755)
+
+
+def test_too_many_manifest_commands_say_unknown(tmp_path: pathlib.Path) -> None:
+    entries = {f"k{i}": {"source": f"./c{i}.md", "allowedTools": ["Read"]} for i in range(501)}
+    files = {f"c{i}.md": "---\nname: other\n---\nok\n" for i in range(501)}
+    skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0", {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": entries}),
+                                                        "skills/x/SKILL.md": "ok\n", **files})
+    assert "plugin.json has too many commands to check" in reason(run(tmp_path, pre("p:x"))[1])
+
+
+def test_other_places_are_named_even_when_the_review_is_incomplete(tmp_path: pathlib.Path) -> None:
+    import os
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/x/SKILL.md": "---\nname: x\n---\nok\n", "skills/x/locked/a.md": "x\n"})
+    skill(tmp_path / ".claude/commands", {"x.md": "---\nfallback: true\n---\nok\n"})
+    os.chmod(root / "skills/x/locked", 0)
+    try:
+        text = reason(run(tmp_path, pre("x"))[1])
+        assert "Also answers to this name" in text and "asked about each time" in text
+    finally:
+        os.chmod(root / "skills/x/locked", 0o755)
