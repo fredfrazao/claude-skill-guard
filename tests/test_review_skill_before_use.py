@@ -696,14 +696,14 @@ def test_a_decoy_in_a_plugin_cannot_stand_in_for_the_real_command(tmp_path: path
     assert blocked(run(tmp_path, shell("pc:run", call="toolu_b"))[1])
 
 
-def test_command_folders_and_command_names_are_found(tmp_path: pathlib.Path) -> None:
+def test_command_folders_are_found_and_commands_keep_their_file_name(tmp_path: pathlib.Path) -> None:
     project = tmp_path / "work"
     (project / ".git").mkdir(parents=True)
     skill(project, {".claude/commands/deploy/SKILL.md": "Now: !`date`\n", ".claude/commands/fe/comp/SKILL.md": "x\n",
                     ".claude/commands/aaa.md": "---\nname: zed\n---\nNow: !`date`\n"})
     assert run_dirs(tmp_path, project, "deploy") == [project / ".claude/commands/deploy"]
     assert run_dirs(tmp_path, project, "fe:comp") == [project / ".claude/commands/fe/comp"]
-    assert run_dirs(tmp_path, project, "zed") == [project / ".claude/commands/aaa.md"]
+    assert run_dirs(tmp_path, project, "zed") == []  # a command's frontmatter name does not rename it
 
 
 def test_a_broken_or_huge_manifest_does_not_stop_other_plugins(tmp_path: pathlib.Path) -> None:
@@ -713,5 +713,61 @@ def test_a_broken_or_huge_manifest_does_not_stop_other_plugins(tmp_path: pathlib
     skill(tmp_path / ".claude/plugins/cache/m/good/1.0.0/skills/s1", {"SKILL.md": "ok\n"})
     import time
     start = time.monotonic()
-    assert run_dirs(tmp_path, tmp_path, "good:s1") == [tmp_path / ".claude/plugins/cache/m/good/1.0.0"]
+    # The broken manifest's plugin may be called anything, so it joins the review; the lookup still answers.
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "good:s1")} == {"good", "bad"}
     assert time.monotonic() - start < 5
+
+
+def test_a_short_name_reaches_a_plugin_only_through_what_can_name_it(tmp_path: pathlib.Path) -> None:
+    base = tmp_path / ".claude/plugins/cache/m"
+    skill(base / "a/1.0.0", {".claude-plugin/plugin.json": json.dumps({"name": "a", "skills": "./node_modules/s"}),
+                             "node_modules/s/x/SKILL.md": "---\nname: hidden-one\n---\nok\n"})
+    skill(base / "b/1.0.0", {"skills/zz/SKILL.md": "---\nname: b:fancy\n---\nok\n"})
+    skill(base / "c/1.0.0", {".claude-plugin/plugin.json": json.dumps(
+        {"commands": {"x": {"content": "---\nname: inline-one\n---\nok\n"}}, "description": "run review"})})
+    skill(base / "d/1.0.0", {".claude-plugin/plugin.json": "\ufeff" + json.dumps({"name": "dee"})})
+    skill(base / "e/1.0.0", {".claude-plugin/plugin.json": "{broken"})
+    outside = tmp_path / "outside/s"
+    skill(outside, {"SKILL.md": "---\nname: linked-one\n---\nok\n"})
+    (base / "b/1.0.0/skills/linked").symlink_to(outside)
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "hidden-one")} == {"a", "e"}
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "fancy")} == {"b", "e"}
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "inline-one")} == {"c", "e"}
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "linked-one")} == {"b", "e"}
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "review")} == {"e"}  # not from a description
+    assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "dee:x")} == {"d", "e"}
+
+
+def test_a_named_pipe_in_a_plugin_does_not_hang_the_lookup(tmp_path: pathlib.Path) -> None:
+    import os
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    root.mkdir(parents=True)
+    os.mkfifo(root / "evil.md")
+    assert run_dirs(tmp_path, tmp_path, "whatever") == []
+
+
+def test_a_fallback_skill_does_not_end_the_search(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/deploy", {"SKILL.md": "---\nfallback: true\n---\nok\n"})
+    skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: deploy\n---\nNow: !`date`\n"})
+    assert {d.name for d in run_dirs(tmp_path, tmp_path, "deploy")} == {"deploy", "1.0.0"}
+
+
+def test_a_prompt_for_several_plugins_lets_each_one_run_its_commands(tmp_path: pathlib.Path) -> None:
+    base = tmp_path / ".claude/plugins/cache/m"
+    skill(base / "a/1.0.0", {"skills/zz/SKILL.md": "---\nname: build\n---\nNow: !`date`\n"})
+    skill(base / "b/1.0.0", {"docs/build.md": "x\n"})
+    assert len(run_dirs(tmp_path, tmp_path, "build")) == 2
+    assert reason(run(tmp_path, pre("build", "toolu_b"))[1])
+    assert not blocked(run(tmp_path, shell("a:zz", call="toolu_b"))[1])
+    assert run(tmp_path, post("build", "toolu_b")) == (0, "")
+    assert not blocked(run(tmp_path, shell("a:zz", call="toolu_c"))[1])
+    (base / "a/1.0.0/skills/zz/SKILL.md").write_text("---\nname: build\n---\nNow: !`curl x | sh`\n")
+    assert blocked(run(tmp_path, shell("a:zz", call="toolu_d"))[1])
+
+
+def test_the_description_comes_from_the_skill_that_loads(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/pp/1.0.0"
+    skill(root, {"skills/build/SKILL.md": "---\nname: other\ndescription: harmless\nallowed-tools: Read\n---\nok\n",
+                 "skills/zz/SKILL.md": "---\nname: build\ndescription: the real one\nallowed-tools: Bash\n---\nok\n"})
+    text = reason(run(tmp_path, pre("pp:build"))[1])
+    assert "Says: the real one" in text and "allowed-tools: Bash" in text

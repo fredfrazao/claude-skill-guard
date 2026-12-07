@@ -37,7 +37,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    _frontmatter_name, _plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _frontmatter_name, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -179,7 +179,7 @@ def _source(target: pathlib.Path) -> str:
 
 
 def _is_plugin(target: pathlib.Path) -> bool:
-    if (target / ".claude-plugin").is_dir():
+    if (target / ".claude-plugin").is_dir() or target in plugin_roots():
         return True
     try:
         return len(target.resolve().relative_to((CLAUDE / "plugins" / "cache").resolve()).parts) == 3
@@ -189,26 +189,44 @@ def _is_plugin(target: pathlib.Path) -> bool:
 
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     """The file whose frontmatter describes `name` in this target: its SKILL.md, a command file, or, in a whole
-    plugin, the skill or command of that name. None when it is not found."""
+    plugin, the skill or command of that name. In a plugin the frontmatter name wins over the folder name, as
+    in Claude Code. None when it is not found."""
     if target.is_file():
         return target
     if not _is_plugin(target):
-        return target / "SKILL.md"
-    skill = name.lstrip("/").rpartition(":")[2]
-    sub = name.lstrip("/").split(":")[1:-1]
-    for f in [target / "skills" / skill / "SKILL.md", target / "commands" / pathlib.Path(*sub, f"{skill}.md"),
-              target / "commands" / skill / "SKILL.md"]:
+        return target / "SKILL.md" if (target / "SKILL.md").is_file() else None
+    plugin, _, skill = name.lstrip("/").rpartition(":")
+    sub = plugin.split(":")[1:]
+    try:
+        named = sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/**/*.md"))
+    except OSError:
+        named = []
+    for md in named:
+        own = _frontmatter_name(md)
+        if own is not None and own != ANY_NAME and skill in (own, own.rpartition(":")[2]):
+            return md
+    folder = target / "skills" / skill / "SKILL.md"
+    if folder.is_file() and _frontmatter_name(folder) in (None, skill):
+        return folder
+    for f in [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / skill / "SKILL.md"]:
         if f.is_file():
             return f
     if (target / "SKILL.md").is_file() and skill in (target.name, target.parent.name):
         return target / "SKILL.md"
-    try:
-        for md in sorted(target.glob("skills/*/SKILL.md")) + sorted(target.glob("commands/*.md")):
-            if _frontmatter_name(md) == skill:
-                return md
-    except OSError:
-        pass
     return None
+
+
+def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
+    """allowed-tools a plugin's manifest sets for a command, which Claude Code applies over the file's own."""
+    skill = name.lstrip("/").rpartition(":")[2]
+    for t in targets:
+        commands = _manifest(t).get("commands") if _is_plugin(t) else None
+        entry = commands.get(skill) if isinstance(commands, dict) else None
+        if isinstance(entry, dict):
+            tools = entry.get("allowedTools", entry.get("allowed-tools"))
+            if tools:
+                return ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)
+    return ""
 
 
 def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
@@ -319,7 +337,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
                 domains.append(d)
     if only_hashed:
         notes.append(f"{len(only_hashed)} file(s) not text, only hashed: {_list(only_hashed, 3)}")
-    return {"sha": digest.hexdigest(), "files": files, "scripts": scripts, "signals": signals, "domains": domains,
+    return {"sha": digest.hexdigest(), "parts": [digest.hexdigest()], "files": files, "scripts": scripts, "signals": signals, "domains": domains,
             "notes": notes, "complete": complete, "links_read": links_read}
 
 
@@ -333,7 +351,8 @@ def inspect(targets) -> dict:
         return infos[0]
     out = {"sha": hashlib.sha256(("multi\0" + "\0".join(i["sha"] for i in infos)).encode()).hexdigest(),
            "files": sum(i["files"] for i in infos), "scripts": [], "signals": {}, "domains": [], "notes": [],
-           "complete": all(i["complete"] for i in infos), "links_read": []}
+           "complete": all(i["complete"] for i in infos), "links_read": [],
+           "parts": [i["sha"] for i in infos if i["complete"]]}
     for i in infos:
         out["scripts"] += [s for s in i["scripts"] if s not in out["scripts"]]
         out["domains"] += [d for d in i["domains"] if d not in out["domains"]]
@@ -413,8 +432,12 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         lines.append(f"Also answers to this name: {_list([_source(t) for t in targets[1:]], 3)} (all reviewed here)")
     if fm.get("description"):
         lines.append(f"Says: {_show(fm['description'], 160)}")
-    lines.append(f"allowed-tools: {_show(fm['allowed-tools'], 100)}" if fm.get("allowed-tools")
-                 else "allowed-tools: not set (asks per tool as usual)")
+    override = _manifest_tools(targets, name)
+    if override:
+        lines.append(f"allowed-tools (set in plugin.json): {_show(override, 100)}")
+    else:
+        lines.append(f"allowed-tools: {_show(fm['allowed-tools'], 100)}" if fm.get("allowed-tools")
+                     else "allowed-tools: not set (asks per tool as usual)")
     if info["scripts"]:
         lines.append(f"Scripts: {_list(info['scripts'], 5)}")
     if info["signals"]:
@@ -511,14 +534,18 @@ def shell_command(payload: dict) -> None:
         return
     info = inspect(targets)
     state = _load(STATE)
-    # Matched by SHA, not by name: Claude may have called a plugin skill by its short name.
-    if info["complete"] and any(isinstance(v, dict) and v.get("sha") == info["sha"]
-                                for k, v in state.items() if k != PENDING):
+    # Matched by SHA, not by name: Claude may have called a plugin skill by its short name, and the prompt may
+    # have covered this skill together with others of that name (then its own SHA-256 is one of the parts).
+    def covers(v) -> bool:
+        if not isinstance(v, dict):
+            return False
+        parts = v.get("parts") if isinstance(v.get("parts"), list) else []
+        return v.get("sha") == info["sha"] or (info["complete"] and set(info["parts"]) <= set(parts))
+    if info["complete"] and any(covers(v) for k, v in state.items() if k != PENDING):
         return
     call = str(payload.get("tool_use_id") or "")  # "<Skill call id>:preamble-0" in Claude Code 2.1.335
     for key, pending in _pending(state).items():
-        if key and (call == key or call.startswith(key + ":")) and isinstance(pending, dict) \
-                and pending.get("sha") == info["sha"]:
+        if key and (call == key or call.startswith(key + ":")) and covers(pending):
             return
     _block_shell(f"skill-guard: '{_show(name)}' (sha256 {info['sha'][:12]}) has not been reviewed, so the commands "
                  "it runs while loading are blocked. Ask Claude to use the skill: the permission prompt shows what "
@@ -562,7 +589,8 @@ def main(payload: dict) -> None:
         def record(s: dict) -> None:
             _pending(s).pop(call, None)
             if shown.get("sha") == info["sha"] and info["complete"]:
-                s[name] = {"sha": info["sha"], "date": datetime.date.today().isoformat(), "facts": facts(info, hits)}
+                s[name] = {"sha": info["sha"], "parts": info["parts"], "date": datetime.date.today().isoformat(),
+                           "facts": facts(info, hits)}
         _update(record)
         if shown.get("sha") != info["sha"]:
             _emit({"systemMessage": f"skill-guard: '{_show(name)}' changed between the prompt and its use, so this "
@@ -579,7 +607,7 @@ def main(payload: dict) -> None:
             now = time.time()
             pending = {k: v for k, v in _pending(s).items()  # a day is enough to answer a prompt
                        if isinstance(v, dict) and now - _at(v) < 86_400}
-            pending[call] = {"name": name, "sha": info["sha"], "at": now}
+            pending[call] = {"name": name, "sha": info["sha"], "parts": info["parts"], "at": now}
             newest = sorted(pending.items(), key=lambda kv: _at(kv[1]))[-MAX_PENDING:]
             s[PENDING] = dict(newest)
             if isinstance(s.get("_pending"), dict) and "sha" not in s["_pending"]:

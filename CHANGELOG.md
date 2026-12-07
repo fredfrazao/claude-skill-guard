@@ -14,7 +14,8 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 - **Fix: the right skill is reviewed.** The plugin version comes from `installed_plugins.json`, and names with spaces or accents, frontmatter names, nested skills and `.claude/commands` are found.
 - A load command whose skill is not found is blocked. A plugin skill whose files are not found is asked about.
 - A plugin skill or command is reviewed with its whole plugin, `plugin.json` included, so its manifest cannot point the name at a file the prompt did not show.
-- Commands in folders (`.claude/commands/deploy/SKILL.md`) and commands renamed by their frontmatter are found.
+- Commands in folders (`.claude/commands/deploy/SKILL.md`) are found.
+- Allowing several skills of one name in a single prompt lets each of them run its load commands.
 - A file that starts with `#!` is listed as a script.
 - When the frontmatter name is not written plainly, the skill is added to the prompt of any name it could have.
 - A symlink loop no longer stops the review.

@@ -28,7 +28,12 @@ The details behind [Safety and Limits](../README.md#safety) in the README. Where
 - For a plugin, the version comes from `~/.claude/plugins/installed_plugins.json`, or else the newest folder in the plugin cache.
 - A plugin skill or command is reviewed with its whole plugin, `plugin.json` included. Its manifest and marketplace entry can give a name to any file in it, so a smaller review could show the wrong file.
 - A change anywhere in a plugin therefore asks again for each of its skills.
-- A short name reaches a plugin when the name appears in its file names, its manifest or a frontmatter name.
+- A command in `.claude/commands` keeps its file name: its frontmatter name does not rename it. A skill with `fallback: true` gives its name up to a plugin skill.
+- A short name reaches a plugin when a frontmatter name, a file or folder name, a key in its manifest or a command written inside the manifest could give it that name.
+- A plugin whose manifest cannot be read may be called anything, so it joins every plugin review.
+- Allowing one skill of a plugin lets the load commands of all its skills run, as long as nothing in the plugin changes.
+- In a plugin with more than 500 text files, the skill's own files may be among those not checked. The prompt then says so, and asks each time.
+- A marketplace entry can set a command's allowed tools from outside the plugin folder. The prompt shows only what `plugin.json` sets.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
