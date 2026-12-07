@@ -165,7 +165,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    shasum -a 256 ~/.claude/hooks/*.py
    ```
 
-   `review_skill_before_use.py` imports the other script, so keep both in the same folder.
+   Read them before you use them: standard-library Python only. `review_skill_before_use.py` imports the other script, so keep both in the same folder.
 
 2. Add the hook entries to `~/.claude/settings.json`, merging with any `hooks` you already have:
 
