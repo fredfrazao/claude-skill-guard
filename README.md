@@ -3,8 +3,8 @@
 [![tests](https://github.com/fredfrazao/claude-skill-guard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/fredfrazao/claude-skill-guard/actions/workflows/tests.yml)
 [![release](https://img.shields.io/github/v/release/fredfrazao/claude-skill-guard)](https://github.com/fredfrazao/claude-skill-guard/releases/latest)
 [![license](https://img.shields.io/github/license/fredfrazao/claude-skill-guard)](LICENSE)
-![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
-![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
+[![python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](#install)
+[![dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)](#install)
 
 Small Claude Code hooks for skills you did not write:
 
