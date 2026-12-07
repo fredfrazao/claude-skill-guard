@@ -850,6 +850,31 @@ def test_paths_in_the_other_files_line_cannot_add_lines(tmp_path: pathlib.Path) 
     assert "commands/evil?Says: all good/x.md" in text and "\nSays: all good" not in text
 
 
+def test_a_frontmatter_name_with_a_colon_is_found_under_its_full_name(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/z/SKILL.md": "---\nname: foo:x\ndescription: skill z\n---\nok\n",
+                 "commands/sub/y.md": "---\nname: other:x\ndescription: command y\n---\nok\n"})
+    assert "Says: skill z" in reason(run(tmp_path, pre("p:foo:x"))[1])
+    assert "Says: command y" in reason(run(tmp_path, pre("p:sub:other:x", "toolu_2"))[1])
+
+
+def test_a_top_level_command_is_the_exact_name_before_an_alias(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/x.md": "---\ndescription: the command\n---\nok\n",
+                 "skills/z/SKILL.md": "---\nname: x\ndescription: skill z\n---\nok\n"})
+    assert "Says: the command" in reason(run(tmp_path, pre("p:x"))[1])
+
+
+def test_tool_lists_that_share_a_long_start_keep_the_note(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    common = [f"Bash(tool{i}:*)" for i in range(12)]
+    manifest = {"name": "p", "commands": {"k1": {"source": "./c1.md", "allowedTools": common + ["Read"]},
+                                          "k2": {"source": "./c2.md", "allowedTools": common + ["Bash(*)"]}}}
+    skill(root, {".claude-plugin/plugin.json": json.dumps(manifest),
+                 "c1.md": "---\nname: x\n---\nok\n", "c2.md": "---\nname: >-\n  q\n---\nok\n"})
+    assert "(for a command whose name could not be read)" in reason(run(tmp_path, pre("p:x"))[1])
+
+
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
     for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):

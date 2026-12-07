@@ -199,7 +199,7 @@ def _namespace(md: pathlib.Path, target: pathlib.Path) -> tuple:
     parts = md.relative_to(target).parts
     if parts[0] != "commands":
         return ()
-    return tuple(parts[1:-2] if md.name == "SKILL.md" else parts[1:-1])
+    return tuple(parts[1:-2] if md.name.lower() == "skill.md" else parts[1:-1])
 
 
 def _is_file(path: pathlib.Path) -> bool:
@@ -222,7 +222,7 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
     sub = tuple(plugin.split(":")[1:])
     folder = target / "skills" / skill / "SKILL.md"
     command = [target / "commands" / pathlib.Path(*sub, f"{skill}.md"), target / "commands" / pathlib.Path(*sub, skill, "SKILL.md")]
-    exact = command if sub else [folder]
+    exact = command if sub else [folder] + command
     for f in exact if plugin else []:
         if _lexically_in(f, target) and _is_file(f):
             return f  # plugin[:sub]:<name> is the exact name, which Claude Code looks up first
@@ -235,9 +235,11 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
         own = _frontmatter_name(md)
         if own is None or own == ANY_NAME:
             continue
-        if plugin and own != name.lstrip("/") and (_namespace(md, target) != sub or skill != own.rpartition(":")[2]):
-            continue  # a prefixed call reaches a frontmatter name only in its own sub-namespace
-        if skill in (own, own.rpartition(":")[2]):
+        if plugin:  # Claude Code puts the file's own prefix before its frontmatter name, unless it is there
+            prefix = ":".join((plugin.split(":")[0],) + _namespace(md, target)) + ":"
+            if (own if own.startswith(prefix) else prefix + own) == name.lstrip("/"):
+                return md
+        elif skill in (own, own.rpartition(":")[2]):
             return md
     if folder_ok and _is_file(folder) and _frontmatter_name(folder) in (None, skill):
         return folder
@@ -293,14 +295,14 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
         tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
         if not tools:
             return ""
-        return _show(", ".join(map(str, tools)) if isinstance(tools, list) else str(tools), 100)
+        return ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)
 
     plugin_commands = []
     for t in targets:
         commands = _manifest(t).get("commands") if _is_plugin(t) else None
         if isinstance(commands, dict):
             if tools_of(commands.get(skill)):
-                return tools_of(commands.get(skill))
+                return _show(tools_of(commands.get(skill)), 100)
             plugin_commands.append((t, commands))
     names: dict = {}
     checked = 0
@@ -322,7 +324,8 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
                     maybe.append(tools_of(entry))
             elif own is not None and skill in (own, own.rpartition(":")[2]) and not exact:
                 exact = tools_of(entry)
-    maybe = [m for m in maybe if m != exact]
+    maybe = [_show(m, 100) for m in maybe if m != exact]  # compared in full, shortened only to show
+    exact = _show(exact, 100) if exact else ""
     if not maybe:
         return exact
     unread = " or ".join(maybe[:3]) + (f" (+{len(maybe) - 3} more)" if len(maybe) > 3 else "") \
