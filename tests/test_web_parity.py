@@ -57,6 +57,8 @@ def test_fixtures_cover_the_hard_cases() -> None:
     assert "runs its own hooks" not in dict(results["clean"]["signals"])
     assert dict(results["pipe-to-shell"]["signals"])["pipes a download into a shell"] == "scripts/setup.sh:3"
     assert "pipes a download into a shell" not in dict(results["clean"]["signals"])
+    assert results["script-types"]["scripts"] == ["gate.mjs", "helper.rb", "setup.ps1", "tool.pl"]
+    assert results["script-types"]["domains"] == ["gate.example.invalid", "rb.example.invalid", "ps.example.invalid", "pl.example.invalid"]
 
 
 # Each line: (text, whether "pipes a download into a shell" must match). Run in Python and in the browser regex.

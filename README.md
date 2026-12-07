@@ -107,7 +107,7 @@ Each time, the hook:
    - the project's `.claude/skills`;
 2. scans the skill's text files for concealment phrases:
    - `SKILL.md`, references and docs (`.md`, `.txt`, `.rst`…);
-   - scripts and config (`.py`, `.sh`, `.js`, `.json`, `.yaml`…);
+   - scripts and config (`.py`, `.sh`, `.js`, `.mjs`, `.ts`, `.rb`, `.pl`, `.ps1`, `.json`, `.yaml`…);
 3. if it finds one, shows you a warning with the file, line and phrase, and tells Claude that those instructions do not apply.
 
 Example warning:
@@ -138,7 +138,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.6.0
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.6.1
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -154,7 +154,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.6.0/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.6.1/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```

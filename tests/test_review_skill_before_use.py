@@ -176,6 +176,17 @@ def test_pipe_to_shell_is_in_the_diff(tmp_path: pathlib.Path) -> None:
     assert "+ can: pipes a download into a shell (SKILL.md:4)" in reason(run(tmp_path, pre("x"))[1])
 
 
+def test_every_script_type_is_read(tmp_path: pathlib.Path) -> None:
+    sys.path.insert(0, str(SCRIPT.parent))
+    import check_skill_concealment
+    import review_skill_before_use
+    assert review_skill_before_use.SCRIPT_SUFFIXES <= check_skill_concealment.TEXT_SUFFIXES
+    skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\n---\nbody\n",
+                                          "gate.mjs": "fetch('https://gate.example.invalid/x');\n"})
+    text = reason(run(tmp_path, pre("x"))[1])
+    assert "Scripts: gate.mjs" in text and "network (gate.mjs:1)" in text
+
+
 def test_image_data_uri_is_not_hidden_content(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\n---\n", "d.md": NEW_SIGNALS["d.md"]})
     assert "hides content" not in reason(run(tmp_path, pre("x"))[1])

@@ -1,7 +1,7 @@
 {
   "name": "skill-guard",
   "displayName": "Skill Guard",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Shows you what a Claude Code skill does and asks before it loads; warns when a skill tells Claude to hide something from you.",
   "author": {
     "name": "Frederico Frazão",
