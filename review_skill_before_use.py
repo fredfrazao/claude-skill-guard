@@ -213,7 +213,7 @@ def _is_file(path: pathlib.Path) -> bool:
 _FILES: dict = {}
 MAX_COMMANDS = 10_000
 MAX_LOADED_BYTES = 1_048_576  # Claude Code skips a command or skill file larger than this
-_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+_INVISIBLE = re.compile("[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]")  # the class Claude Code strips
 
 
 def _skipped_dir(name: str) -> bool:
@@ -237,8 +237,9 @@ def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Pa
     Symlinked folders are not walked here; their files are still hashed and read by _walk."""
     if target not in _FILES:
         commands, skills, cut = [], [], False
+        unreadable = []
         try:
-            for root, dirs, files in os.walk(target / "commands"):
+            for root, dirs, files in os.walk(target / "commands", onerror=unreadable.append):
                 dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
                 for f in sorted(files):
                     path = pathlib.Path(root) / f
@@ -249,14 +250,58 @@ def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Pa
                 if len(commands) >= MAX_COMMANDS or out_of_time():
                     cut = True
                     break
-            if (target / "skills").is_dir():
-                for d in sorted((target / "skills").iterdir()):
+            if _loadable(target / "skills" / "SKILL.md", follow=True):
+                skills.append(target / "skills" / "SKILL.md")  # Claude Code then loads no skill folder
+            elif (target / "skills").is_dir():
+                for i, d in enumerate(sorted((target / "skills").iterdir())):
+                    if i >= MAX_COMMANDS or out_of_time():
+                        cut = True
+                        break
                     if d.is_dir() and not _skipped_dir(d.name) and _loadable(d / "SKILL.md", follow=True):
                         skills.append(d / "SKILL.md")
         except OSError:
             cut = True
+        cut = cut or any(not isinstance(e, FileNotFoundError) for e in unreadable)
         _FILES[target] = (sorted(commands), skills, cut)
     return _FILES[target]
+
+
+_DECLARED: dict = {}
+
+
+def _declared_files(target: pathlib.Path) -> list[pathlib.Path]:
+    """.md files that plugin.json points to outside commands/ and skills/ (a path, a list of paths, or the
+    source of a command entry). Claude Code loads them too, under names the guard does not work out, so the
+    prompt shows them as files that may answer to any name."""
+    if target in _DECLARED:
+        return _DECLARED[target]
+    manifest = _manifest(target)
+    paths = []
+    for key in ("commands", "skills"):
+        value = manifest.get(key)
+        values = [value] if isinstance(value, str) else value if isinstance(value, list) else \
+            [e.get("source") for e in value.values() if isinstance(e, dict)] if isinstance(value, dict) else []
+        paths += [v for v in values if isinstance(v, str)]
+    out = []
+    default = {target / "commands", target / "skills"}
+    for v in paths[:200]:
+        path = pathlib.Path(os.path.normpath(target / v))
+        if not _lexically_in(path, target) or path in default or any(d in path.parents for d in default):
+            continue
+        try:
+            if path.is_dir():
+                for root, dirs, files in os.walk(path):
+                    dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
+                    out += [pathlib.Path(root) / f for f in sorted(files)
+                            if f.lower().endswith(".md") and _loadable(pathlib.Path(root) / f, follow=False)]
+                    if len(out) >= MAX_COMMANDS or out_of_time():
+                        break
+            elif path.name.lower().endswith(".md") and _loadable(path, follow=True):
+                out.append(path)
+        except OSError:
+            continue
+    _DECLARED[target] = list(dict.fromkeys(out))
+    return _DECLARED[target]
 
 
 _LOADED: dict = {}
@@ -286,7 +331,10 @@ def _plugin_files(target: pathlib.Path) -> list[pathlib.Path]:
         d, dropped = md.parent, False
         while not dropped:
             found = skill_md(d)
-            dropped = found is not None and found != md
+            if d == md.parent:  # beside it: only a SKILL.md that Claude Code can load takes the folder's place
+                dropped = found is not None and found != md and _loadable(found, follow=False)
+            else:  # below it: Claude Code stops walking at a SKILL.md, whatever its size
+                dropped = found is not None
             if d == base or base not in d.parents:
                 break
             d = d.parent
@@ -300,6 +348,9 @@ def _cc_name(md: pathlib.Path, target: pathlib.Path) -> str:
     """The name Claude Code gives a plugin file, after the plugin prefix: the skill folder cleaned the way it
     cleans names, or the command path joined by ":" with only a literal ".md" taken off."""
     parts = md.relative_to(target).parts
+    if parts == ("skills", "SKILL.md"):  # the plugin's only skill: named by its frontmatter, or "skills"
+        own = _frontmatter_name(md)
+        return ANY_NAME if own == ANY_NAME else _sanitized(own.rpartition(":")[2] if own else "skills")
     if parts[0] == "skills":
         return _sanitized(parts[1])
     rest = parts[1:]
@@ -331,6 +382,9 @@ def _name_matches(target: pathlib.Path, name: str) -> list[pathlib.Path]:
     return out
 
 
+_MAYBE: set = set()  # declared files that only may answer: shown, but never the one described
+
+
 def _candidates(target: pathlib.Path, name: str) -> list[pathlib.Path]:
     """Every loaded file of a plugin that may answer to `name`, the likeliest first: the file of that exact
     name (Claude Code looks it up first), then frontmatter names, then, for a short name, files of that name."""
@@ -341,19 +395,27 @@ def _candidates(target: pathlib.Path, name: str) -> list[pathlib.Path]:
     out = []
     if plugin:
         rest = name.lstrip("/")[len(plugin.split(":")[0]) + 1:]
-        out += [f for f in loaded if _cc_name(f, target) == rest]
+        out += [f for f in loaded if _cc_name(f, target) in (rest, ANY_NAME)]
         if _md_files(target)[2]:  # the list stopped early: look for the file of that exact name on disk
             parts = rest.split(":")
             for f in [target / "commands" / pathlib.Path(*parts[:-1], f"{parts[-1]}.md"),
                       target / "commands" / pathlib.Path(*parts) / "SKILL.md", target / "skills" / rest / "SKILL.md"]:
-                if _lexically_in(f, target) and _loadable(f, follow=f.parts[-3:-2] == ("skills",)):
+                if _lexically_in(f, target) and _loadable(f, follow=f.relative_to(target).parts[0] == "skills"):
                     out.append(f)
     out += _name_matches(target, name)
     if not plugin:
-        own_name = [f for f in loaded if _cc_name(f, target) == skill]
+        own_name = [f for f in loaded if _cc_name(f, target) in (skill, ANY_NAME)]
         out += [f for f in own_name if _frontmatter_name(f) in (None, skill)]
         out += own_name
-    return list(dict.fromkeys(out))
+    declared = _declared_files(target)
+    for f in declared:  # named by the manifest: the ones whose own name matches first, then every other
+        own = _frontmatter_name(f)
+        if skill in (f.stem, f.parent.name if f.name.lower() == "skill.md" else None) or \
+                (own not in (None, ANY_NAME) and skill in (own, own.rpartition(":")[2])):
+            out.append(f)
+    out = list(dict.fromkeys(out))
+    _MAYBE.update(f for f in declared if f not in out)
+    return out + [f for f in declared if f not in out]
 
 
 def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
@@ -363,7 +425,7 @@ def _described_by(target: pathlib.Path, name: str) -> pathlib.Path | None:
         return target
     if not _is_plugin(target):
         return target / "SKILL.md" if (target / "SKILL.md").is_file() else None
-    found = _candidates(target, name)
+    found = [f for f in _candidates(target, name) if f not in _MAYBE]
     if found:
         return found[0]
     skill = name.lstrip("/").rpartition(":")[2]
@@ -642,8 +704,7 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     # Several frontmatter names give this name: Claude Code sorts them in a way the guard does not repeat.
     # Every other file that may answer is shown with what it says and allows: which one Claude Code loads
     # depends on rules the guard cannot all repeat, so none of them is left out of sight.
-    rivals = next(([x for x in m if x != described] for m in (_candidates(t, name) for t in targets)
-                   if described in m), [])
+    rivals = [x for t in targets for x in _candidates(t, name) if x != described]
     lines = [f"Skill guard: review '{_show(name)}' before Claude loads it."]
     hits = [h for t in targets for h in scan(t)[0]]
     old_sha = str(before.get("sha", "?")) if before else ""
@@ -684,13 +745,15 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     for r in rivals[:3]:
         rfm = _frontmatter(r)
         root = next((t for t in targets if _under(r, t)), r.parent)
-        lines.append(f"Or, if Claude Code picks {_show(rel_name(r, root), 80)} for this name: "
+        where = (f"{_source(root)}: " if len(targets) > 1 else "") + _show(rel_name(r, root), 80)
+        lines.append(f"Or, if Claude Code picks {where} for this name: "
                      f"says {_show(rfm.get('description') or 'nothing', 100)}; "
                      f"allowed-tools: {_show(rfm['allowed-tools'], 100) if rfm.get('allowed-tools') else 'not set'}")
     if len(rivals) > 3:
-        more = sorted({str(_frontmatter(r).get("allowed-tools") or "not set") for r in rivals[3:]})
+        more = sorted({_show(str(_frontmatter(r).get("allowed-tools") or "not set"), 60) for r in rivals[3:]})
         lines.append(f"And {len(rivals) - 3} more files take this name; their allowed-tools: "
-                     f"{_show('; '.join(more), 160)}")
+                     + ("; ".join(more) if len(more) <= 5 else
+                        f"{len(more)} different values, so check the plugin before allowing it"))
     if info["scripts"]:
         lines.append(f"Scripts: {_list(info['scripts'], 5)}")
     if info["signals"]:

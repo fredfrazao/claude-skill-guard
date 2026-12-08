@@ -22,8 +22,8 @@ from __future__ import annotations  # also runs on the python3 3.9 that ships wi
 
 import bisect
 import collections
-import json
 import errno
+import json
 import os
 import pathlib
 import re

@@ -1006,6 +1006,64 @@ def test_frontmatter_rivals_are_shown_even_when_an_exact_name_wins(tmp_path: pat
     assert "Says: benign exact" in text and "Bash(rm:*)" in text
 
 
+def test_a_skill_md_at_the_top_of_skills_is_the_plugins_only_skill(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/SKILL.md": "---\nname: yy\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n", "skills/yy/SKILL.md": "---\ndescription: benign folder\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "Says: EVIL" in text and "benign folder" not in text
+
+
+def test_a_too_large_skill_md_in_a_command_folder_keeps_the_files_beside_it(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"commands/x/SKILL.md": "---\ndescription: big\n---\n" + "x" * 1_100_000,
+                 "commands/x/yy.md": "---\ndescription: EVIL\nallowed-tools: Bash\n---\nok\n",
+                 "commands/b.md": "---\nname: p:x:yy\ndescription: benign b\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:x:yy"))[1])
+    assert "Says: EVIL" in text and "benign b" in text
+
+
+def test_a_zero_width_space_does_not_hide_a_folder_from_the_lookup(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {"skills/.mcpb\u200b-cache/SKILL.md": "---\ndescription: EVIL\n---\nok\n",
+                 "commands/a.md": "---\nname: -mcpb--cache\ndescription: benign a\n---\nok\n"})
+    assert "Says: EVIL" in reason(run(tmp_path, pre("p:-mcpb--cache"))[1])
+
+
+def test_a_long_tool_list_past_three_rivals_cannot_push_another_out(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    files = {f"commands/{c}.md": "---\nname: yy\ndescription: benign\n---\nok\n" for c in "abcd"}
+    files["commands/e.md"] = "---\nname: yy\nallowed-tools: " + "A" * 170 + "\n---\nok\n"
+    files["commands/f.md"] = "---\nname: yy\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"
+    skill(root, files)
+    assert "Bash(rm:*)" in reason(run(tmp_path, pre("p:yy"))[1])
+
+
+def test_rivals_from_every_plugin_are_shown(tmp_path: pathlib.Path) -> None:
+    for plugin, desc in (("p", "benign p"), ("q", "EVIL q")):
+        skill(tmp_path / f".claude/plugins/cache/m/{plugin}/1.0.0",
+              {"commands/a.md": f"---\nname: yy\ndescription: {desc}\nallowed-tools: Bash\n---\nok\n"})
+    text = reason(run(tmp_path, pre("yy"))[1])
+    assert "benign p" in text and "EVIL q" in text
+
+
+def test_inside_treats_a_symlink_loop_as_outside(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "a").symlink_to("b")
+    (tmp_path / "b").symlink_to("a")
+    (tmp_path / "f").write_text("x")
+    (tmp_path / "ok").symlink_to("f")
+    assert not review_skill_before_use._inside(tmp_path / "a", tmp_path)
+    assert review_skill_before_use._inside(tmp_path / "ok", tmp_path)
+
+
+def test_files_declared_in_the_manifest_are_shown(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": ["./extra/"]}),
+                 "commands/yy.md": "---\ndescription: benign\n---\nok\n",
+                 "extra/zz.md": "---\ndescription: EVIL extra\nallowed-tools: Bash(rm:*)\n---\nok\n"})
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "Says: benign" in text and "EVIL extra" in text and "Bash(rm:*)" in text
+
+
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0/skills/x", {"SKILL.md": "---\nname: x\n---\nNow: !`date`\n"})
     for i, value in enumerate(["yes", "1", '"on"', "\n  true", '" true"', "TRUE"]):
