@@ -84,6 +84,13 @@ def out_of_time() -> bool:
     return bool(_clock) and time.monotonic() - _clock[0] > TIME_BUDGET
 
 
+def decode_kept(raw: bytes) -> str:
+    """Bytes to text the way Claude Code reads a skill file: invalid bytes become U+FFFD, which stays (dropping
+    it could join "-" and "--" into a "---" that ends the frontmatter early). A leading BOM is dropped."""
+    text = raw.decode("utf-8", errors="replace")
+    return text[1:] if text[:1] == "\ufeff" else text
+
+
 def decode(raw: bytes) -> str:
     """Bytes to text the same way as the browser: invalid bytes, U+FFFD and a leading BOM are dropped."""
     text = raw.decode("utf-8", errors="ignore").replace("\ufffd", "")
@@ -134,19 +141,32 @@ def _value_over_lines(value: str, more: list):
     """A value that goes on over indented lines, in the forms YAML reads without doubt: a "- item" list, a
     block scalar (> or |), a flow list [a, b] alone on those lines, or plain words joined with spaces. None
     for anything else. Shown joined by spaces: the prompt is one line per field."""
-    if not value and all(m.startswith("- ") for m in more):
-        return [m[2:].strip() for m in more]
+    items = [m for m in more if not m.startswith("#")]  # comments between list items
+    if not value and items and all(m.startswith("- ") for m in items):
+        return [m[2:].strip() for m in items] if all(_sure(m[2:].strip()) for m in items) else None
     if _BLOCK_SCALAR.fullmatch(value):
-        return " ".join(more)
+        return " ".join(more)  # a "#" line inside a block is part of it
+    if any(m.startswith("#") for m in more):
+        return None
     flow = " ".join(more)
     if not value and flow.startswith("[") and flow.endswith("]"):
         inner = flow[1:-1]
         if re.search(r"[\[\]{}]", inner):
             return None
         return [x.strip().strip("'\"") for x in inner.split(",") if x.strip()]
-    if any(_FIELD_KEY.match(m) or m.startswith(("- ", "[", "{", "&", "*", "!", "|", ">")) for m in more):
+    if not _sure(value) or any(_FIELD_KEY.match(m) or m.startswith(("- ", "[", "{", "&", "*", "!", "|", ">")) for m in more):
         return None
     return " ".join([value] + more).strip()
+
+
+def _sure(value: str) -> bool:
+    """A one-line value shown as written: not an alias, anchor or tag, nor a quoted string with escapes or one
+    left open, which YAML would read another way."""
+    if value[:1] in ("*", "&", "!"):
+        return False
+    if value[:1] in ("'", '"'):
+        return len(value) > 1 and value.endswith(value[0]) and "\\" not in value
+    return True
 
 
 def fm_fields(head: str):
@@ -161,7 +181,8 @@ def fm_fields(head: str):
     body = body.replace("\r\n", "\n")
     if re.search("[\r\x85\u2028\u2029]", body) or re.search(r"^[ ]*\t", body, re.M):
         return None
-    lines = [ln for ln in body.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
+    # A "#" line at the left edge is a comment; an indented one may be part of a value, so it is kept here.
+    lines = [ln for ln in body.split("\n") if ln.strip() and not ln.startswith("#")]
     if lines and lines[0][:1] == " ":
         return None
     out, i = {}, 0
@@ -176,6 +197,8 @@ def fm_fields(head: str):
             i += 1
         if more:
             value = _value_over_lines(value, more)
+        elif not _sure(value):
+            value = None
         out[k.group(2)] = value
     return out
 # Claude Code parses again, with such values quoted, when the YAML does not parse: the name would change.
@@ -201,7 +224,7 @@ def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
         return ANY_NAME
     try:
         with skill_md.open("rb") as fh:
-            head = decode(fh.read(65536))
+            head = decode_kept(fh.read(65536))
     except OSError:
         return ANY_NAME  # there but unreadable: Claude Code may still read it under some name
     return _name_in(head)
@@ -260,7 +283,7 @@ def _is_fallback(skill_md: pathlib.Path) -> bool:
     yes and on in any case; anything but a plain false is counted here, so the plugin is reviewed too."""
     try:
         with skill_md.open("rb") as fh:
-            block = fm_block(decode(fh.read(65536)))
+            block = fm_block(decode_kept(fh.read(65536)))
     except OSError:
         return False
     if block is NO_FM or block is OPEN_FM:
@@ -279,7 +302,7 @@ def _is_fallback(skill_md: pathlib.Path) -> bool:
 
 def _valid(part: str) -> bool:
     """A skill or folder name from Claude Code: anything but a path. Spaces and accents are allowed."""
-    return bool(part) and part not in (".", "..") and not re.search(r"[/\\\x00-\x1f\x7f]", part)
+    return bool(part) and part not in (".", "..") and not re.search(r"[/\\\x00-\x1f\x7f\ud800-\udfff]", part)
 
 
 def _project_dirs() -> list[pathlib.Path]:
@@ -664,7 +687,7 @@ def _walk(target: pathlib.Path):
             continue
         seen.add(key)
         try:  # the skill's own SKILL.md first, so the entry cap never leaves it out
-            entries = sorted(current.iterdir(), key=lambda e: (not (current == target and e.name.lower() == "skill.md"), e))
+            entries = sorted(current.iterdir(), key=lambda e: (not (current == target and e.name == "SKILL.md"), e))
         except OSError:
             yield current, "unreadable"
             continue

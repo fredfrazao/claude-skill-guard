@@ -27,13 +27,36 @@
   var DOMAIN = rx(P.domain, "g");
   var FIELD_KEY = new RegExp("^(?:" + P.fieldKey.source + ")", P.fieldKey.flags);  // Python re.match
   var JS_WS = new Set(P.jsWhitespace);
-  var NAME_LINE = rx(P.nameLine);
+  var NAME_OPEN = rx(P.nameOpen, "y");
+  var NAME_LINE = new RegExp("^(?:" + P.nameLine.source + ")$", P.nameLine.flags);  // Python fullmatch
+  // _blank_name(): the first plain name line of a closed frontmatter, blanked in one pass.
+  function blankName(text) {
+    NAME_OPEN.lastIndex = 0;
+    var m = NAME_OPEN.exec(text);
+    if (!m) return text;
+    var pos = m[0].length, found = null;
+    for (;;) {
+      var end = text.indexOf("\n", pos);
+      if (end < 0) return text;
+      var line = text.slice(pos, end);
+      if (line.slice(0, 3) === "---") return found ? text.slice(0, found[0]) + " ".repeat(found[1] - found[0]) + text.slice(found[1]) : text;
+      var bare = line.slice(-1) === "\r" ? line.slice(0, -1) : line;
+      if (!found && NAME_LINE.test(bare)) found = [pos, pos + bare.length];
+      pos = end + 1;
+    }
+  }
   var TEXT = new Set(P.textSuffixes), CODE = new Set(P.codeSuffixes), SCRIPT = new Set(P.scriptSuffixes);
   var SKIP = new Set(P.skipDirs);
   // Python's \s and str.split() also treat \x1c-\x1f and \x85 as whitespace.
   var WS = /[\s\x1c-\x1f\x85]/g, WS_RUN = /[\s\x1c-\x1f\x85]+/;
   var decoder = new TextDecoder("utf-8", { ignoreBOM: true });  // the BOM is dropped below, as in Python
 
+  // Like decode_kept() in Python: U+FFFD kept, a leading BOM dropped. Used to find the frontmatter.
+  var keptDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  function decodeKept(bytes) {
+    var text = keptDecoder.decode(bytes);
+    return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  }
   // Like decode() in Python: invalid bytes and U+FFFD dropped; TextDecoder already drops a leading BOM.
   function decode(bytes) {
     var text = decoder.decode(bytes).replace(/\uFFFD/g, "");
@@ -66,8 +89,8 @@
 
   function show(text, limit) {  // _show(): no control characters, bounded length
     limit = limit || 80;
-    text = text.replace(/[\x00-\x1f\x7f]/g, "?");
-    return text.length <= limit ? text : text.slice(0, limit - 1) + "...";
+    var chars = Array.from(text.replace(/[\x00-\x1f\x7f]/g, "?"));  // code points, as Python counts
+    return chars.length <= limit ? chars.join("") : chars.slice(0, limit - 1).join("") + "...";
   }
 
   function lineAt(text, index) {
@@ -130,9 +153,11 @@
   // _value_over_lines() in check_skill_concealment.py.
   var BLOCK_SCALAR = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?$/;
   function valueOverLines(value, more) {
-    if (!value && more.every(function (m) { return m.indexOf("- ") === 0; }))
-      return more.map(function (m) { return pyStrip(m.slice(2)); });
+    var items = more.filter(function (m) { return m[0] !== "#"; });
+    if (!value && items.length && items.every(function (m) { return m.indexOf("- ") === 0; }))
+      return items.every(function (m) { return sure(pyStrip(m.slice(2))); }) ? items.map(function (m) { return pyStrip(m.slice(2)); }) : undefined;
     if (BLOCK_SCALAR.test(value)) return more.join(" ");
+    if (more.some(function (m) { return m[0] === "#"; })) return undefined;
     var flow = more.join(" ");
     if (!value && flow[0] === "[" && flow[flow.length - 1] === "]") {
       var inner = flow.slice(1, -1);
@@ -140,11 +165,16 @@
       return inner.split(",").filter(function (x) { return pyStrip(x); })
         .map(function (x) { return pyStrip(x).replace(/^['"]+|['"]+$/g, ""); });
     }
-    if (more.some(function (m) {
+    if (!sure(value) || more.some(function (m) {
       var k = FIELD_KEY.exec(m);
       return (k && k[0].length === m.length) || /^(?:- |[\[{&*!|>])/.test(m);
     })) return undefined;
     return pyStrip([value].concat(more).join(" "));
+  }
+  function sure(value) {  // _sure()
+    if ("*&!".indexOf(value[0]) >= 0 && value) return false;
+    if (value[0] === "'" || value[0] === '"') return value.length > 1 && value[value.length - 1] === value[0] && value.indexOf("\\") < 0;
+    return true;
   }
   function fmFields(head) {
     var body = fmBlock(head);
@@ -152,7 +182,7 @@
     if (body === false) return null;
     body = body.replace(/\r\n/g, "\n");
     if (/[\r\x85\u2028\u2029]/.test(body) || /^[ ]*\t/m.test(body)) return null;
-    var lines = body.split("\n").filter(function (ln) { return pyStrip(ln) && pyStrip(ln)[0] !== "#"; });
+    var lines = body.split("\n").filter(function (ln) { return pyStrip(ln) && ln[0] !== "#"; });
     if (lines.length && lines[0][0] === " ") return null;
     var out = Object.create(null), i = 0;
     while (i < lines.length) {
@@ -162,6 +192,7 @@
       i++;
       while (i < lines.length && lines[i][0] === " ") { more.push(pyStrip(lines[i])); i++; }
       if (more.length) value = valueOverLines(value, more);
+      else if (!sure(value)) value = undefined;
       out[k[2]] = value;
     }
     return out;
@@ -169,7 +200,7 @@
   function frontmatter(files) {
     var md = files.find(function (f) { return f.path === "SKILL.md"; });
     if (!md) return {};
-    var fields = fmFields(decode(md.bytes.subarray(0, 65536)));
+    var fields = fmFields(decodeKept(md.bytes.subarray(0, 65536)));
     var out = {};
     ["description", "allowed-tools"].forEach(function (key) {
       var value = fields === null ? UNREAD : (key in fields ? fields[key] : "");
@@ -215,7 +246,7 @@
       var sa = a.path !== "SKILL.md", sb = b.path !== "SKILL.md";
       return sa !== sb ? (sa ? 1 : -1) : byCodePoint(a.path, b.path);
     });
-    var chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], notes = [], onlyHashed = [];
+    var chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], seenDomains = new Set(), notes = [], onlyHashed = [];
     var count = 0, scanned = 0, scannedBytes = 0, hashed = 0, complete = true, scanFull = false;
     // The plugin counts folders as entries too.
     var folders = new Set();
@@ -254,7 +285,7 @@
         continue;
       }
       var text = decode(raw);
-      if (f.path === "SKILL.md") text = text.replace(NAME_LINE, function (all, before, line) { return before + " ".repeat(line.length); });
+      if (f.path === "SKILL.md") text = blankName(text);
       SIGNALS.forEach(function (s) {
         if (seen.has(s.label)) return;
         var m = s.re.exec(text);
@@ -266,7 +297,7 @@
       var d;
       while ((d = DOMAIN.exec(text)) !== null) {
         var host = d[1].toLowerCase();
-        if (domains.indexOf(host) < 0) domains.push(host);
+        if (!seenDomains.has(host)) { seenDomains.add(host); domains.push(host); }
       }
     }
     if (truncated) notes.push("files after the first 10,000 entries");

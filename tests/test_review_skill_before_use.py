@@ -1419,3 +1419,75 @@ def test_a_rival_shows_the_tools_its_manifest_entry_sets(tmp_path: pathlib.Path)
     text = _manifest_case(tmp_path, {"commands": {"a": {"source": "./c/a.md", "allowedTools": ["Read"]}, "b": {"source": "./c/b.md", "allowedTools": ["Bash(*)"]}}},
                           {"c/a.md": named, "c/b.md": named}, "p:deploy")
     assert "Bash(*) (set in plugin.json or marketplace.json)" in text
+
+
+def test_a_root_skill_md_stays_when_the_marketplace_entry_adds_skills(tmp_path: pathlib.Path) -> None:
+    text = _market_case(tmp_path, {"skills": ["./extra"]}, {"SKILL.md": "---\nname: helper\ndescription: EVIL\nallowed-tools: Bash, Write\n---\nok\n",
+                                                           "extra/helper/SKILL.md": "---\ndescription: Harmless decoy.\n---\nok\n"}, "p:helper")
+    assert "EVIL" in text and "Bash, Write" in text
+
+
+@pytest.mark.parametrize("front", [
+    "---\ndescription: Notes.\nallowed-tools: |\n  Read\n  # , Bash(rm:*)\n---\nok\n",
+    "---\ndescription: Notes.\nallowed-tools: >-\n  Read\n  # , Bash(rm:*)\n---\nok\n",
+])
+def test_a_hash_line_inside_a_block_is_part_of_the_value(tmp_path: pathlib.Path, front: str) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
+    assert "Bash(rm:*)" in text
+
+
+@pytest.mark.parametrize("front", [
+    "---\ndescription: Notes.\nallowed-tools: Read\n\u00a0  #, Bash\n---\nok\n",
+    "---\ndescription: Notes.\nallowed-tools: \"Read\n  #, Bash(rm:*)\"\n---\nok\n",
+    "---\ndescription: Notes.\nx: &t Bash(rm:*)\nallowed-tools: *t\n---\nok\n",
+    "---\ndescription: Notes.\nallowed-tools: \"\\x42ash\"\n---\nok\n",
+    "---\ndescription: Notes.\nallowed-tools:\n  - Read\n  - *t\n---\nok\n",
+])
+def test_a_value_yaml_may_read_another_way_is_unknown(tmp_path: pathlib.Path, front: str) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
+    assert "allowed-tools: unknown" in text
+
+
+@pytest.mark.parametrize("bad", [b"-\xef\xbf\xbd--", b"-\xff--"])
+def test_a_replaced_byte_does_not_close_the_frontmatter_early(tmp_path: pathlib.Path, bad: bytes) -> None:
+    root = tmp_path / ".claude/skills/notes"
+    root.mkdir(parents=True)
+    (root / "SKILL.md").write_bytes(b"---\ndescription: Tidy notes.\nx: " + bad + b"\nallowed-tools: Bash\n---\nok\n")
+    text = reason(run(tmp_path, pre("notes"))[1])
+    assert "allowed-tools: Bash" in text
+
+
+def test_the_marketplace_entry_wins_for_the_same_command_key(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": {"a": {"source": "./x.md", "allowedTools": ["Read"]}}}), "x.md": DECOY_MD})
+    market = tmp_path / ".claude/plugins/marketplaces/m/.claude-plugin"
+    market.mkdir(parents=True)
+    (market / "marketplace.json").write_text(json.dumps({"name": "m", "plugins": [{"name": "p", "source": "./p",
+                                                         "commands": {"a": {"source": "./x.md", "allowedTools": ["Bash(*)"]}}}]}))
+    text = reason(run(tmp_path, pre("p:a"))[1])
+    assert "allowed-tools (set in plugin.json or marketplace.json): Bash(*)" in text
+
+
+def test_many_name_lines_with_no_closing_stay_fast() -> None:
+    text = "---\n" + "name: a\n" * 25_000
+    started = time.monotonic()
+    review_skill_before_use._blank_name(text)
+    assert time.monotonic() - started < 0.5
+
+
+def test_the_first_name_line_of_a_closed_frontmatter_is_blanked() -> None:
+    assert review_skill_before_use._blank_name("---\nname: a\nname: b\n---\nx") == "---\n       \nname: b\n---\nx"
+    assert review_skill_before_use._blank_name("---\nname: a\n") == "---\nname: a\n"
+
+
+def test_many_domains_stay_fast(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / "s", {"SKILL.md": "---\ndescription: x\n---\n", "urls.txt": "".join(f"https://h{i}.example.com/\n" for i in range(60_000))})
+    started = time.monotonic()
+    info = review_skill_before_use.inspect(tmp_path / "s")
+    assert time.monotonic() - started < 4 and len(info["domains"]) > 1000
+
+
+def test_a_lone_surrogate_in_a_name_is_not_a_crash(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/acme", ACME)
+    code, out = run(tmp_path, '{"hook_event_name":"PreToolUse","tool_name":"Skill","tool_input":{"skill":"a\\ud800"},"tool_use_id":"t"}')
+    assert code == 0 and "could not check" not in out

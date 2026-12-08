@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _JS_S, _frontmatter_name, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -133,8 +133,27 @@ SIGNALS = [
 _DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.I | re.A)
 # The skill's own name in the frontmatter is not something it does: blanked before the checks run, but only a
 # plain name inside a frontmatter that is closed (otherwise Claude Code reads the line as part of the body).
-_NAME_LINE = re.compile("^(---" + _OPENER + r"\n(?:(?!---)[^\n]*\n)*?)(name[ \t]*:[ \t]*[\"']?[A-Za-z0-9][A-Za-z0-9._ -]{0,80}[\"']?[ \t]*)"
-                        r"(?=\r?\n(?:(?!---)[^\n]*\n)*?---)", re.A)
+_NAME_OPEN = re.compile("---" + _OPENER + "\n")
+_NAME_LINE = re.compile(r"name[ \t]*:[ \t]*[\"']?[A-Za-z0-9][A-Za-z0-9._ -]{0,80}[\"']?[ \t]*")
+
+
+def _blank_name(text: str) -> str:
+    """Blanks the first plain name line of a frontmatter that is closed (a line starting with ---), in one pass."""
+    m = _NAME_OPEN.match(text)
+    if not m:
+        return text
+    pos, found = m.end(), None
+    while True:
+        end = text.find("\n", pos)
+        if end < 0:
+            return text
+        line = text[pos:end]
+        if line.startswith("---"):
+            return text if found is None else text[:found[0]] + " " * (found[1] - found[0]) + text[found[1]:]
+        bare = line[:-1] if line.endswith("\r") else line
+        if found is None and _NAME_LINE.fullmatch(bare):
+            found = (pos, pos + len(bare))
+        pos = end + 1
 
 
 _INLINE: dict = {}  # commands written inside plugin.json ("content"), under a path that stands for them
@@ -157,7 +176,7 @@ def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
     enough to be sure; a key that is not there is left out."""
     try:
         head = _INLINE[skill_md][:65536] if skill_md in _INLINE else \
-            decode(skill_md.open("rb").read(65536)) if skill_md.is_file() else ""
+            decode_kept(skill_md.open("rb").read(65536)) if skill_md.is_file() else ""
     except OSError:
         return {}
     fields = fm_fields(head)
@@ -397,7 +416,8 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
             path = pathlib.Path(os.path.normpath(target / v))
             if _lexically_in(path, target) and path != target / "skills" and _is_dir(path):
                 skills += _skill_items(path, budget, default=False, plugin=plugin)
-    if not _is_dir(target / "skills") and not _declared(target, "skills") and _loadable(target / "SKILL.md", follow=True):
+    own = _manifest(target).get("skills")  # Claude Code looks only at plugin.json here, as JavaScript truth
+    if not _is_dir(target / "skills") and own in (None, "", 0, False) and _loadable(target / "SKILL.md", follow=True):
         skills += _skill_items(target, budget, default=False, plugin=plugin)  # a SKILL.md at the plugin root
     items = list(dict.fromkeys(declared + inline + default_commands + skills))
     _ITEMS[target] = (items, budget[1])
@@ -527,7 +547,7 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
 
     plugin_commands = []
     for t in targets:
-        for commands in (_declared(t, "commands") if _is_plugin(t) else []):
+        for commands in reversed(_declared(t, "commands") if _is_plugin(t) else []):  # the entry wins
             if isinstance(commands, dict):
                 if tools_of(commands.get(key)):
                     return _show(tools_of(commands.get(key)), 100)
@@ -573,7 +593,7 @@ def _entry_tools(target: pathlib.Path) -> dict:
                 tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
                 if tools and isinstance(entry.get("source"), str):
                     path = pathlib.Path(os.path.normpath(target / entry["source"]))
-                    out.setdefault(path, ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools))
+                    out[path] = ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)  # the entry, read last, wins
         _ENTRY_TOOLS[target] = out
     return _ENTRY_TOOLS[target]
 
@@ -602,6 +622,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
     entries = [(path, kind, rel_name(path, target)) for path, kind in _walk(target)]
     entries.sort(key=lambda e: (e[2] != "SKILL.md", e[2]))  # SKILL.md first, so it is always read
     scripts, signals, domains, notes, only_hashed, links_read = [], {}, [], [], [], []
+    seen_domains: set = set()
     files = scanned = scanned_bytes = hashed = 0
     complete, scan_full = True, False
     for path, kind, rel in entries:
@@ -672,7 +693,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
             continue
         text = decode(head)
         if rel == "SKILL.md" and target.is_dir():
-            text = _NAME_LINE.sub(lambda m: m.group(1) + " " * len(m.group(2)), text, count=1)
+            text = _blank_name(text)
         for label, pattern in SIGNALS:
             if label in signals:
                 continue
@@ -682,7 +703,8 @@ def _inspect_one(target: pathlib.Path) -> dict:
                 signals[label] = f"{shown}:{line}"
         for d in _DOMAIN.findall(text):
             d = d.lower()
-            if d not in domains:
+            if d not in seen_domains:
+                seen_domains.add(d)
                 domains.append(d)
     if only_hashed:
         notes.append(f"{len(only_hashed)} file(s) not text, only hashed: {_list(only_hashed, 3)}")
@@ -704,7 +726,8 @@ def inspect(targets) -> dict:
            "parts": [i["sha"] for i in infos if i["complete"]]}
     for i in infos:
         out["scripts"] += [s for s in i["scripts"] if s not in out["scripts"]]
-        out["domains"] += [d for d in i["domains"] if d not in out["domains"]]
+        known = set(out["domains"])
+        out["domains"] += [d for d in i["domains"] if not (d in known or known.add(d))]
         out["notes"] += i["notes"]
         out["links_read"] += i.get("links_read", [])
         for k, v in i["signals"].items():

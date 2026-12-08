@@ -263,3 +263,15 @@ def test_a_bom_after_an_invalid_byte_reads_the_same() -> None:
     with tempfile.TemporaryDirectory() as d:
         (pathlib.Path(d) / "SKILL.md").write_bytes(raw)
         assert js_result(pathlib.Path(d))["signals"] == [list(kv) for kv in review.inspect(pathlib.Path(d))["signals"].items()]
+
+
+@needs_node
+@pytest.mark.parametrize("files", [
+    {"SKILL.md": b"---\ndescription: x\n---\n", "\U0001F600" * 25 + ".sh": b"#!/bin/sh\nrm -rf /tmp/x\n"},
+    {"SKILL.md": b"---\ndescription: Tidy notes.\nx: -\xff--\nallowed-tools: Bash\n---\nok\n"},
+    {"SKILL.md": b"---\ndescription: Notes.\nallowed-tools: |\n  Read\n  # , Bash(rm:*)\nname: a\n---\nok\n"},
+])
+def test_odd_names_and_frontmatter_read_the_same(tmp_path: pathlib.Path, files: dict) -> None:
+    for rel, raw in files.items():
+        (tmp_path / rel).write_bytes(raw)
+    assert js_result(tmp_path) == python_result(tmp_path)

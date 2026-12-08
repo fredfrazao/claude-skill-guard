@@ -40,6 +40,7 @@ def patterns() -> dict:
         "domain": rx(review._DOMAIN),
         "fieldKey": rx(concealment._FIELD_KEY),
         "jsWhitespace": "".join(sorted(concealment._JS_WS)),
+        "nameOpen": rx(review._NAME_OPEN),
         "nameLine": rx(review._NAME_LINE),
         "codeSuffixes": sorted(concealment.CODE_SUFFIXES),
         "textSuffixes": sorted(concealment.TEXT_SUFFIXES),
