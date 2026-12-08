@@ -42,7 +42,8 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - Allowing one skill of a plugin lets the load commands of all its skills run, as long as nothing in the plugin changes. When one prompt covers several places, the prompt says how many places that covers.
 - When one of those places could not be read in full, the load commands wait until each place is allowed on its own.
 - In a plugin with more than 500 text files, the skill's own files may be among those not checked. The prompt then says so, and asks each time.
-- A marketplace entry can set a command's allowed tools from outside the plugin folder. The prompt shows only what `plugin.json` sets, including tools set for a command whose name it cannot read.
+- A marketplace entry can add commands and skills and set a command's allowed tools, from outside the plugin folder. The prompt shows what it and `plugin.json` set, including tools set for a command whose name it cannot read.
+- The marketplace entry is not in the SHA-256, so changing it later does not ask again. The files it can point to are inside the plugin, and those are hashed.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
 - Inside a plugin, the prompt also names the other files that answer to the name, or whose name it cannot read.
 - When several files answer to the same name (by frontmatter, file or folder name), the prompt shows what the first three say and the tools they allow. Past three, it gives how many more there are and their tools.
@@ -52,7 +53,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A command file that is a symlink, and a command or skill file over 1 MiB, are skipped, as in Claude Code. So is a folder called `.mcpb-cache`, also with another case, invisible characters or trailing dots.
 - Command files are found with a `.md` suffix in any case. A symlinked `SKILL.md`, or one over 1 MiB, does not hide the command files beside it, as in Claude Code.
 - Command files inside a symlinked folder are hashed and read, but not looked up by name.
-- `plugin.json` can name the commands and skills itself. Its `commands` replaces `commands/` in Claude Code, and its `skills` adds folders to `skills/`.
+- `plugin.json` and the marketplace entry can name the commands and skills themselves. Their `commands` replaces `commands/` in Claude Code, and their `skills` adds folders to `skills/`.
 - Those are read in each form Claude Code takes: a path, a list of paths, a command's `source`, or a command written inside `plugin.json` (`content`). `commands/` is still shown when it is replaced, since more files in the prompt only means more to read.
 - Up to 10,000 commands and skills are listed per plugin, and the prompt says when it stopped early.
 - Past that cap, a call that names a file exactly (`plugin:name`) still looks for that file on disk.

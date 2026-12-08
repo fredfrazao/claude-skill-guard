@@ -282,6 +282,40 @@ def _manifest(root: pathlib.Path) -> dict:
     return _manifests[root]
 
 
+_ENTRIES: dict = {}
+
+
+def _market_entry(target: pathlib.Path) -> dict:
+    """The plugin's entry in its marketplace.json, whose "commands" and "skills" Claude Code adds to the
+    plugin's own; {} when it is not found. The cache folder is <marketplace>/<plugin>/<version>."""
+    if target not in _ENTRIES:
+        _ENTRIES[target] = {}
+        try:
+            market, plugin = target.resolve().relative_to((CLAUDE / "plugins" / "cache").resolve()).parts[:2]
+        except (OSError, ValueError, RuntimeError):
+            return _ENTRIES[target]
+        places = [CLAUDE / "plugins" / "marketplaces" / market]
+        try:
+            known = json.loads((CLAUDE / "plugins" / "known_marketplaces.json").read_text(encoding="utf-8"))
+            where = known.get(market, {}).get("installLocation") if isinstance(known, dict) else None
+            if isinstance(where, str) and where:
+                places.insert(0, pathlib.Path(where))
+        except (OSError, ValueError, RecursionError, AttributeError):
+            pass
+        for place in places:
+            try:
+                with (place / ".claude-plugin" / "marketplace.json").open("rb") as fh:
+                    data = json.loads(fh.read(10_000_001).decode("utf-8", errors="replace").lstrip("\ufeff"))
+            except (OSError, ValueError, RecursionError):
+                continue
+            plugins = data.get("plugins") if isinstance(data, dict) else None
+            for e in plugins if isinstance(plugins, list) else []:
+                if isinstance(e, dict) and e.get("name") == plugin:
+                    _ENTRIES[target] = e
+                    return e
+    return _ENTRIES[target]
+
+
 def _installed() -> list[tuple[str, pathlib.Path]]:
     """(name, folder) of every plugin Claude Code may load here, from installed_plugins.json (every scope: a
     project plugin also loads in other folders of its repository) under both the marketplace entry's name and
@@ -363,8 +397,8 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
 
     if skill in (plugin, root.name) or root in _unreadable:
         return True
-    stack = [_manifest(root)]
-    while stack:  # keys, and commands written inside the manifest
+    stack = [_manifest(root), _market_entry(root)]
+    while stack:  # keys, and commands written inside the manifest or the marketplace entry
         if out_of_time():
             return True
         item = stack.pop()

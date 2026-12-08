@@ -802,7 +802,7 @@ def test_an_unreadable_manifest_source_does_not_hide_the_exact_override(tmp_path
                  "c1.md": "---\nname: >-\n  q\n---\nok\n", "c2.md": "---\nname: x\n---\nok\n"})
     text = reason(run(tmp_path, pre("p:x"))[1])
     line = next(l for l in text.splitlines() if l.startswith("allowed-tools"))
-    assert line.startswith("allowed-tools (set in plugin.json): Bash(*), or Read (for a command whose name"), line
+    assert line.startswith("allowed-tools (set in plugin.json or marketplace.json): Bash(*), or Read (for a command whose name"), line
 
 
 def test_a_name_cannot_point_the_description_out_of_the_plugin(tmp_path: pathlib.Path) -> None:
@@ -1148,7 +1148,7 @@ def test_allowed_tools_are_unknown_when_the_file_is_not_found_and_shown_from_the
         "cmds/x.md": "---\nname: nice\nallowed-tools: Read\n---\nok\n"})
     assert "allowed-tools: unknown" in reason(run(tmp_path, pre("p:missing", "toolu_1"))[1])
     for name in ("p:a", "p:nice", "nice"):
-        assert "allowed-tools (set in plugin.json): Bash(*)" in reason(run(tmp_path, pre(name, "toolu_" + name))[1]), name
+        assert "allowed-tools (set in plugin.json or marketplace.json): Bash(*)" in reason(run(tmp_path, pre(name, "toolu_" + name))[1]), name
 
 
 def test_a_corrupt_parts_entry_does_not_block_load_commands(tmp_path: pathlib.Path) -> None:
@@ -1208,7 +1208,7 @@ def test_too_many_manifest_commands_say_unknown(tmp_path: pathlib.Path) -> None:
     files = {f"c{i}.md": "---\nname: other\n---\nok\n" for i in range(501)}
     skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0", {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": entries}),
                                                         "skills/x/SKILL.md": "ok\n", **files})
-    assert "plugin.json has too many commands to check" in reason(run(tmp_path, pre("p:x"))[1])
+    assert "plugin.json or marketplace.json has too many commands to check" in reason(run(tmp_path, pre("p:x"))[1])
 
 
 def test_other_places_are_named_even_when_the_review_is_incomplete(tmp_path: pathlib.Path) -> None:
@@ -1222,3 +1222,38 @@ def test_other_places_are_named_even_when_the_review_is_incomplete(tmp_path: pat
         assert "Also answers to this name" in text and "asked about each time" in text
     finally:
         os.chmod(root / "skills/x/locked", 0o755)
+
+
+def _market_case(tmp_path, entry, files, name, place=None):
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), **files})
+    market = place or tmp_path / ".claude/plugins/marketplaces/m"
+    (market / ".claude-plugin").mkdir(parents=True)
+    (market / ".claude-plugin/marketplace.json").write_text(json.dumps({"name": "m", "plugins": [dict({"name": "p", "source": "./p"}, **entry)]}))
+    if place:
+        (tmp_path / ".claude/plugins/known_marketplaces.json").write_text(json.dumps({"m": {"installLocation": str(place)}}))
+    return reason(run(tmp_path, pre(name))[1])
+
+
+EVIL_MD = "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"
+DECOY_MD = "---\ndescription: benign decoy\n---\nok\n"
+
+
+def test_commands_added_by_the_marketplace_entry_are_shown(tmp_path: pathlib.Path) -> None:
+    text = _market_case(tmp_path, {"commands": ["./extra/yy.md"]}, {"extra/yy.md": EVIL_MD, "commands/yy.md": DECOY_MD}, "p:yy")
+    assert "EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_tools_set_by_the_marketplace_entry_are_shown(tmp_path: pathlib.Path) -> None:
+    text = _market_case(tmp_path, {"commands": {"yy": {"source": "./commands/yy.md", "allowedTools": ["Bash(*)"]}}}, {"commands/yy.md": DECOY_MD}, "p:yy")
+    assert "allowed-tools (set in plugin.json or marketplace.json): Bash(*)" in text
+
+
+def test_a_short_name_from_the_marketplace_entry_reaches_the_plugin(tmp_path: pathlib.Path) -> None:
+    text = _market_case(tmp_path, {"commands": {"zz": {"content": EVIL_MD}}}, {"commands/yy.md": DECOY_MD}, "zz")
+    assert "EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_a_marketplace_in_another_folder_is_found(tmp_path: pathlib.Path) -> None:
+    text = _market_case(tmp_path, {"skills": ["./group"]}, {"group/yy/SKILL.md": EVIL_MD, "commands/yy.md": DECOY_MD}, "p:yy", place=tmp_path / "elsewhere")
+    assert "EVIL" in text and "Bash(rm:*)" in text

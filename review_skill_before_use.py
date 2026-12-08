@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _frontmatter_name, _inside, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _frontmatter_name, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -299,6 +299,11 @@ def _skill_items(base: pathlib.Path, budget: list, default: bool) -> list:
     return found
 
 
+def _declared(target: pathlib.Path, key: str) -> list:
+    """plugin.json's value for "commands" or "skills", then the marketplace entry's, which Claude Code adds."""
+    return [d.get(key) for d in (_manifest(target), _market_entry(target)) if d.get(key) is not None]
+
+
 def _items(target: pathlib.Path) -> tuple[list, bool]:
     """Every command and skill Claude Code loads from a plugin, in its order (commands, then skills), and
     whether the list stopped early. plugin.json "commands" replaces commands/, "skills" adds folders to
@@ -307,10 +312,9 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
     if target in _ITEMS:
         return _ITEMS[target]
     budget = [MAX_COMMANDS, False]
-    manifest = _manifest(target)
     declared, inline = [], []
-    commands = manifest.get("commands")
-    entries = [commands] if isinstance(commands, str) else commands if isinstance(commands, list) else []
+    sources = _declared(target, "commands")
+    entries = [v for c in sources for v in ([c] if isinstance(c, str) else c if isinstance(c, list) else [])]
     for v in entries:
         if isinstance(v, str):
             path = pathlib.Path(os.path.normpath(target / v))
@@ -320,7 +324,7 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
                 declared += _command_items(path, budget)
             elif path.name.endswith(".md") and _loadable(path, follow=True):
                 declared.append(_Item((path, path.name[:-3], ())))
-    if isinstance(commands, dict):
+    for commands in (c for c in sources if isinstance(c, dict)):
         for key, entry in list(commands.items())[:MAX_COMMANDS]:
             if not isinstance(entry, dict) or out_of_time():
                 continue
@@ -339,8 +343,7 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
                 inline.append(_Item((stand_in, str(key), ())))
     default_commands = _command_items(target / "commands", budget) if (target / "commands").is_dir() else []
     skills = _skill_items(target / "skills", budget, default=True)
-    extra = manifest.get("skills")
-    for v in ([extra] if isinstance(extra, str) else extra if isinstance(extra, list) else []):
+    for v in (v for e in _declared(target, "skills") for v in ([e] if isinstance(e, str) else e if isinstance(e, list) else [])):
         if isinstance(v, str):
             path = pathlib.Path(os.path.normpath(target / v))
             if _lexically_in(path, target) and path != target / "skills" and path.is_dir():
@@ -467,11 +470,11 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
 
     plugin_commands = []
     for t in targets:
-        commands = _manifest(t).get("commands") if _is_plugin(t) else None
-        if isinstance(commands, dict):
-            if tools_of(commands.get(skill)):
-                return _show(tools_of(commands.get(skill)), 100)
-            plugin_commands.append((t, commands))
+        for commands in (_declared(t, "commands") if _is_plugin(t) else []):
+            if isinstance(commands, dict):
+                if tools_of(commands.get(skill)):
+                    return _show(tools_of(commands.get(skill)), 100)
+                plugin_commands.append((t, commands))
     names: dict = {}
     checked = 0
     exact, maybe = "", []
@@ -718,10 +721,10 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     override = _manifest_tools(targets, name)
     own_tools = _show(fm["allowed-tools"], 100) if fm.get("allowed-tools") else ""
     if override == TOO_MANY:
-        lines.append("allowed-tools: unknown (plugin.json has too many commands to check)"
+        lines.append("allowed-tools: unknown (plugin.json or marketplace.json has too many commands to check)"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))
     elif override:
-        lines.append(f"allowed-tools (set in plugin.json): {override}"
+        lines.append(f"allowed-tools (set in plugin.json or marketplace.json): {override}"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))
     elif not described:
         lines.append("allowed-tools: unknown (the skill's own file was not found)")
