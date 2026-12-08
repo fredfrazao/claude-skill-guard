@@ -150,50 +150,79 @@
   var PY_WS = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
   var PY_STRIP = new RegExp("^" + PY_WS + "+|" + PY_WS + "+$", "g");
   function pyStrip(s) { return s.replace(PY_STRIP, ""); }
-  // _value_over_lines() in check_skill_concealment.py.
+  // _value_over_lines(), _scalar() and their helpers in check_skill_concealment.py.
   var BLOCK_SCALAR = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?$/;
+  var COMMENT = /(?:^|[ \t])#/;
+  var QUOTED_END = /^[ \t]*(?:[ \t]#.*)?$/;
+  var NULLS = ["", "~", "null", "Null", "NULL"];
+  function uncomment(value) {
+    var m = COMMENT.exec(value);
+    return m ? value.slice(0, m.index).replace(new RegExp(PY_WS + "+$"), "") : value;
+  }
+  function allRead(values) { return values.indexOf(undefined) >= 0 ? undefined : values; }
+  function flowList(text) {  // _flow()
+    var items = [], current = "", quote = "", i = 1;
+    while (i < text.length - 1) {
+      var ch = text[i];
+      if (quote) {
+        current += ch;
+        if (ch === "\\" && quote === '"') { current += text.slice(i + 1, i + 2); i++; }
+        else if (ch === quote) quote = "";
+      } else if (ch === "'" || ch === '"') { quote = ch; current += ch; }
+      else if ("[]{}".indexOf(ch) >= 0) return undefined;
+      else if (ch === ",") { items.push(current); current = ""; }
+      else current += ch;
+      i++;
+    }
+    if (quote) return undefined;
+    items.push(current);
+    return allRead(items.filter(function (x) { return pyStrip(x); }).map(function (x) { return scalar(pyStrip(x)); }));
+  }
   function valueOverLines(value, more) {
     var items = more.filter(function (m) { return m[0] !== "#"; });
     if (!value && items.length && items.every(function (m) { return m.indexOf("- ") === 0; }))
       return allRead(items.map(function (m) { return scalar(pyStrip(m.slice(2))); }));
-    if (BLOCK_SCALAR.test(value)) return more.join(" ");
+    if (BLOCK_SCALAR.test(uncomment(value))) return more.join(" ");
     if (more.some(function (m) { return m[0] === "#"; })) return undefined;
     var flow = more.join(" ");
-    if (!value && flow[0] === "[" && flow[flow.length - 1] === "]") {
-      var inner = flow.slice(1, -1);
-      if (/[\[\]{}]/.test(inner)) return undefined;
-      return allRead(inner.split(",").filter(function (x) { return pyStrip(x); })
-        .map(function (x) { return scalar(pyStrip(x)); }));
+    if (!value && flow[0] === "[" && uncomment(flow).slice(-1) === "]") return flowList(uncomment(flow));
+    var parts = (value ? [value] : []).concat(more);
+    if (parts[0][0] === "'" || parts[0][0] === '"') {
+      var joined = parts[0];
+      for (var p = 1; p < parts.length; p++) {
+        var trail = joined.length - joined.replace(/\\+$/, "").length;
+        joined = parts[0][0] === '"' && trail % 2 === 1 ? joined.slice(0, -1) + parts[p] : joined + " " + parts[p];
+      }
+      return scalar(joined);
     }
-    var joined = (value ? [value] : []).concat(more).join(" ");
-    if (joined[0] === "'" || joined[0] === '"') return scalar(joined);
     if (value && "*&!".indexOf(value[0]) >= 0 || more.some(function (m) {
       var k = FIELD_KEY.exec(m);
       return (k && k[0].length === m.length) || /^(?:- |[\[{&*!|>])/.test(m);
     })) return undefined;
-    return pyStrip([value].concat(more).join(" "));
+    var plain = pyStrip(parts.join(" "));
+    return COMMENT.test(plain) ? undefined : plain;
   }
-  function allRead(values) { return values.indexOf(undefined) >= 0 ? undefined : values; }
-  // _scalar(): a one-line value as YAML reads it, or undefined.
   var ESCAPES = { "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r",
     e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\x85", _: "\xa0", L: "\u2028", P: "\u2029" };
   var HEX = { x: 2, u: 4, U: 8 };
+  function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
   function scalar(value) {
     if (value && "*&!".indexOf(value[0]) >= 0) return undefined;
-    if (value[0] === "'") {
-      var inner = value.slice(1, -1);
-      if (value.length < 2 || value[value.length - 1] !== "'" || inner.split("''").join("").indexOf("'") >= 0) return undefined;
-      return inner.split("''").join("'");
+    if (value[0] !== "'" && value[0] !== '"') {
+      var plain = uncomment(value);
+      return NULLS.indexOf(plain) >= 0 ? "" : plain;
     }
-    if (value[0] !== '"') return value;
-    var out = "", i = 1;
+    var q = value[0], out = "", i = 1;
     while (i < value.length) {
       var ch = value[i];
-      if (ch === '"') return i === value.length - 1 ? out : undefined;
-      if (ch !== "\\") { out += ch; i++; continue; }
+      if (ch === q) {
+        if (q === "'" && value[i + 1] === "'") { out += "'"; i += 2; continue; }
+        return QUOTED_END.test(value.slice(i + 1)) ? out : undefined;
+      }
+      if (q === "'" || ch !== "\\") { out += ch; i++; continue; }
       var next = value.slice(i + 1, i + 2);
-      if (next && Object.prototype.hasOwnProperty.call(ESCAPES, next)) { out += ESCAPES[next]; i += 2; }
-      else if (next && Object.prototype.hasOwnProperty.call(HEX, next)) {
+      if (next && has(ESCAPES, next)) { out += ESCAPES[next]; i += 2; }
+      else if (next && has(HEX, next)) {
         var digits = value.slice(i + 2, i + 2 + HEX[next]);
         if (digits.length !== HEX[next] || !/^[0-9A-Fa-f]+$/.test(digits)) return undefined;
         var code = parseInt(digits, 16);
@@ -218,8 +247,11 @@
       if (!k || k[0].length !== lines[i].length || k[2] in out) return null;
       var value = pyStrip(k[3] || ""), more = [];
       i++;
-      while (i < lines.length && lines[i][0] === " ") { more.push(pyStrip(lines[i])); i++; }
+      while (i < lines.length && (lines[i][0] === " " || !value && lines[i].indexOf("- ") === 0)) { more.push(pyStrip(lines[i])); i++; }
+      var bare = uncomment(value);
       if (more.length) value = valueOverLines(value, more);
+      else if (BLOCK_SCALAR.test(bare)) value = "";
+      else if (bare[0] === "[" && bare.slice(-1) === "]") value = flowList(bare);
       else value = scalar(value);
       out[k[2]] = value;
     }

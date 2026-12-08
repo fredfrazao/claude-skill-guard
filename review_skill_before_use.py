@@ -474,6 +474,17 @@ def _candidates(target: pathlib.Path, name: str) -> list[pathlib.Path]:
                       target / "commands" / pathlib.Path(*parts) / "SKILL.md", target / "skills" / rest / "SKILL.md"]:
                 if _lexically_in(f, target) and _loadable(f, follow=f.relative_to(target).parts[0] == "skills"):
                     out.append(f)
+            for commands in reversed(_declared(target, "commands")):  # and for the manifest key of that name
+                entry = commands.get(rest) if isinstance(commands, dict) else None
+                source = entry.get("source") if isinstance(entry, dict) else None
+                if isinstance(source, str):
+                    f = pathlib.Path(os.path.normpath(target / source))
+                    if _lexically_in(f, target) and _loadable(f, follow=True):
+                        out.append(f)
+                elif isinstance(entry, dict) and isinstance(entry.get("content"), str):
+                    f = target / ".claude-plugin" / f"manifest (command {_show(rest, 60)})"
+                    _INLINE[f] = entry["content"][1:] if entry["content"].startswith("\ufeff") else entry["content"]
+                    out.append(f)
     out += _name_matches(target, name)
     if not plugin:
         own_name = [i.path for i in items if i.name == skill]

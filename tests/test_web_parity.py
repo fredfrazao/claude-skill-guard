@@ -273,6 +273,10 @@ def test_a_bom_after_an_invalid_byte_reads_the_same() -> None:
     {"SKILL.md": b"---\n" + rb'description: "a \"b\" \x42 \u00e9 \U0001F600 \N\_ \t c"'
      + b"\nallowed-tools:\n  - 'Read'\n  - " + rb'"Bash(\x2a)"' + b"\n---\nok\n"},
     {"SKILL.md": b"---\ndescription: 'it''s'\nallowed-tools: " + rb'"\q"' + b"\n---\nok\n"},
+    {"SKILL.md": b"---\ndescription: Notes # c\nallowed-tools:\n- Bash # x\n- 'Read' # y\n---\nok\n"},
+    {"SKILL.md": b"---\ndescription: >- # c\nallowed-tools: [Bash, 'Read'] # x\n---\nok\n"},
+    {"SKILL.md": b"---\ndescription: x\nallowed-tools: [\"Bash(${ROOT}/s.sh)\", 'x, y', \"a\\\"]\"]\n---\nok\n"},
+    {"SKILL.md": b'---\ndescription: "a\\\n  b \\"c\\"" # z\nallowed-tools: ~\n---\nok\n'},
 ])
 def test_odd_names_and_frontmatter_read_the_same(tmp_path: pathlib.Path, files: dict) -> None:
     for rel, raw in files.items():

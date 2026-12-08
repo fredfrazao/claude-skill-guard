@@ -1548,3 +1548,20 @@ def test_quoted_values_are_shown_as_yaml_reads_them(tmp_path: pathlib.Path, valu
 def test_a_quoted_value_over_several_lines_is_joined(tmp_path: pathlib.Path, front: str) -> None:
     text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
     assert "Says: Formats \"all\" files." in text or "Says: Formats 'all' files." in text
+
+
+@pytest.mark.parametrize("case, value", [
+    ("a: Bash # Read", "Bash"), ("a: #Bash", ""), ("a:\n  - Bash # x", ["Bash"]), ("a: [Bash, Read] # x", ["Bash", "Read"]),
+    ("a: >-", ""), ("a: | # c\n  x", "x"), ("a: ~", ""), ("a: null", ""), ("a:\n- Bash\n- Read", ["Bash", "Read"]),
+    ('a: "x" # c', "x"), ("a: 'it''s' # c", "it's"), ('a: "a\\\n  b"', "ab"), ("a: 'x'y", None),
+    ('a: ["Bash(${ROOT}/s.sh)", \'x, y\']', ["Bash(${ROOT}/s.sh)", "x, y"]), ("a: [a, [b]]", None),
+])
+def test_frontmatter_values_follow_yaml(case: str, value) -> None:
+    assert check_skill_concealment.fm_fields("---\n" + case + "\n---\n").get("a") == value
+
+
+def test_a_manifest_command_past_the_cap_is_found_by_its_key(tmp_path: pathlib.Path) -> None:
+    commands = {f"c{i}": {"source": "./cmds/c.md"} for i in range(10_050)}
+    commands["c10040"] = {"source": "./cmds/evil.md"}
+    text = _manifest_case(tmp_path, {"commands": commands}, {"cmds/c.md": DECOY_MD, "cmds/evil.md": EVIL_MD}, "p:c10040")
+    assert "Says: EVIL" in text

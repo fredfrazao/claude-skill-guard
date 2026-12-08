@@ -137,31 +137,72 @@ def fm_block(head: str):
 _BLOCK_SCALAR = re.compile(r"[|>](?:[1-9][-+]?|[-+][1-9]?)?")
 
 
+_COMMENT = re.compile(r"(?:^|[ \t])#")  # a YAML comment: "#" at the start or after a space
+_QUOTED_END = re.compile(r"[ \t]*(?:[ \t]#.*)?")  # what may follow a closing quote
+
+
+def _uncomment(value: str) -> str:
+    m = _COMMENT.search(value)
+    return value[:m.start()].rstrip() if m else value
+
+
+def _flow(text: str):
+    """A flow list [a, b] of plain or quoted items, or None for anything nested. Commas and brackets inside
+    quotes are part of the item."""
+    items, current, quote, i = [], "", "", 1
+    while i < len(text) - 1:
+        ch = text[i]
+        if quote:
+            current += ch
+            if ch == "\\" and quote == '"':
+                current += text[i + 1:i + 2]
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in ("'", '"'):
+            quote = ch
+            current += ch
+        elif ch in "[]{}":
+            return None
+        elif ch == ",":
+            items.append(current)
+            current = ""
+        else:
+            current += ch
+        i += 1
+    if quote:
+        return None
+    items.append(current)
+    values = [_scalar(x.strip()) for x in items if x.strip()]
+    return None if None in values else values
+
+
 def _value_over_lines(value: str, more: list):
-    """A value that goes on over indented lines, in the forms YAML reads without doubt: a "- item" list, a
-    block scalar (> or |), a flow list [a, b] alone on those lines, or plain words joined with spaces. None
-    for anything else. Shown joined by spaces: the prompt is one line per field."""
+    """A value that goes on over more lines, in the forms YAML reads without doubt: a "- item" list, a block
+    scalar (> or |), a flow list [a, b] alone on those lines, a quoted string, or plain words joined with
+    spaces. None for anything else. Shown joined by spaces: the prompt is one line per field."""
     items = [m for m in more if not m.startswith("#")]  # comments between list items
     if not value and items and all(m.startswith("- ") for m in items):
         values = [_scalar(m[2:].strip()) for m in items]
         return None if None in values else values
-    if _BLOCK_SCALAR.fullmatch(value):
+    if _BLOCK_SCALAR.fullmatch(_uncomment(value)):
         return " ".join(more)  # a "#" line inside a block is part of it
     if any(m.startswith("#") for m in more):
         return None
     flow = " ".join(more)
-    if not value and flow.startswith("[") and flow.endswith("]"):
-        inner = flow[1:-1]
-        if re.search(r"[\[\]{}]", inner):
-            return None
-        values = [_scalar(x.strip()) for x in inner.split(",") if x.strip()]
-        return None if None in values else values
-    joined = " ".join(([value] if value else []) + more)
-    if joined[:1] in ("'", '"'):
-        return _scalar(joined)  # a quoted string over several lines: YAML joins them with spaces
+    if not value and flow.startswith("[") and _uncomment(flow).endswith("]"):
+        return _flow(_uncomment(flow))
+    parts = ([value] if value else []) + more
+    if parts[0][:1] in ("'", '"'):
+        joined = parts[0]
+        for p in parts[1:]:  # YAML joins the lines with a space; a "\\" at the end of a line joins without one
+            ends_escaped = parts[0][0] == '"' and (len(joined) - len(joined.rstrip("\\"))) % 2 == 1
+            joined = joined[:-1] + p if ends_escaped else joined + " " + p
+        return _scalar(joined)
     if value[:1] in ("*", "&", "!") or any(_FIELD_KEY.match(m) or m.startswith(("- ", "[", "{", "&", "*", "!", "|", ">")) for m in more):
         return None
-    return " ".join([value] + more).strip()
+    joined = " ".join(parts).strip()
+    return None if _COMMENT.search(joined) else joined
 
 
 _ESCAPES = {"0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
@@ -170,23 +211,23 @@ _HEX = {"x": 2, "u": 4, "U": 8}
 
 
 def _scalar(value: str):
-    """A one-line value as YAML reads it: plain as written, a quoted string with its escapes undone. None for
-    an alias, anchor or tag, an escape YAML does not have, or a quote left open."""
+    """A one-line value as YAML reads it: plain without its comment ("" for null), a quoted string with its
+    escapes undone. None for an alias, anchor or tag, an escape YAML does not have, or a quote left open."""
     if value[:1] in ("*", "&", "!"):
         return None
-    if value[:1] == "'":
-        inner = value[1:-1]
-        if len(value) < 2 or value[-1] != "'" or "'" in inner.replace("''", ""):
-            return None
-        return inner.replace("''", "'")
-    if value[:1] != '"':
-        return value
-    out, i = [], 1
+    if value[:1] not in ("'", '"'):
+        plain = _uncomment(value)
+        return "" if plain in _NULLS else plain
+    q, out, i = value[0], [], 1
     while i < len(value):
         ch = value[i]
-        if ch == '"':
-            return "".join(out) if i == len(value) - 1 else None
-        if ch != "\\":
+        if ch == q:
+            if q == "'" and value[i + 1:i + 2] == "'":
+                out.append("'")
+                i += 2
+                continue
+            return "".join(out) if _QUOTED_END.fullmatch(value[i + 1:]) else None
+        if q == "'" or ch != "\\":
             out.append(ch)
             i += 1
             continue
@@ -231,11 +272,16 @@ def fm_fields(head: str):
             return None
         value, more = (k.group(3) or "").strip(), []
         i += 1
-        while i < len(lines) and lines[i][:1] == " ":
+        # its value on the next lines: indented, or a "- item" list at the left edge
+        while i < len(lines) and (lines[i][:1] == " " or not value and lines[i].startswith("- ")):
             more.append(lines[i].strip())
             i += 1
         if more:
             value = _value_over_lines(value, more)
+        elif _BLOCK_SCALAR.fullmatch(_uncomment(value)):
+            value = ""  # an empty block
+        elif _uncomment(value)[:1] == "[" and _uncomment(value).endswith("]"):
+            value = _flow(_uncomment(value))
         else:
             value = _scalar(value)
         out[k.group(2)] = value
@@ -353,8 +399,11 @@ def _project_dirs() -> list[pathlib.Path]:
     here = pathlib.Path(project)
     chain = [here, *list(here.parents)[:30]]
     for i, d in enumerate(chain):
-        if (d / ".git").exists():
-            return chain[: i + 1]
+        try:
+            if (d / ".git").exists():
+                return chain[: i + 1]
+        except OSError:  # a parent that cannot be searched
+            continue
     return [here]
 
 
