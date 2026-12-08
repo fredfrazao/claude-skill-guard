@@ -261,12 +261,13 @@ def _md_files(target: pathlib.Path) -> tuple[list[pathlib.Path], list[pathlib.Pa
                         skills.append(d / "SKILL.md")
         except OSError:
             cut = True
-        cut = cut or any(not isinstance(e, FileNotFoundError) for e in unreadable)
+        cut = cut or any(not isinstance(e, (FileNotFoundError, NotADirectoryError)) for e in unreadable)
         _FILES[target] = (sorted(commands), skills, cut)
     return _FILES[target]
 
 
 _DECLARED: dict = {}
+_DECLARED_CUT: set = set()
 
 
 def _declared_files(target: pathlib.Path) -> list[pathlib.Path]:
@@ -292,14 +293,20 @@ def _declared_files(target: pathlib.Path) -> list[pathlib.Path]:
             if path.is_dir():
                 for root, dirs, files in os.walk(path):
                     dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
-                    out += [pathlib.Path(root) / f for f in sorted(files)
-                            if f.lower().endswith(".md") and _loadable(pathlib.Path(root) / f, follow=False)]
+                    for f in sorted(files):
+                        if len(out) >= MAX_COMMANDS or out_of_time():
+                            break
+                        if f.lower().endswith(".md") and _loadable(pathlib.Path(root) / f, follow=False):
+                            out.append(pathlib.Path(root) / f)
                     if len(out) >= MAX_COMMANDS or out_of_time():
                         break
             elif path.name.lower().endswith(".md") and _loadable(path, follow=True):
                 out.append(path)
         except OSError:
             continue
+        if len(out) >= MAX_COMMANDS or out_of_time():
+            _DECLARED_CUT.add(target)
+            break
     _DECLARED[target] = list(dict.fromkeys(out))
     return _DECLARED[target]
 
@@ -409,6 +416,8 @@ def _candidates(target: pathlib.Path, name: str) -> list[pathlib.Path]:
         out += own_name
     declared = _declared_files(target)
     for f in declared:  # named by the manifest: the ones whose own name matches first, then every other
+        if out_of_time():
+            break
         own = _frontmatter_name(f)
         if skill in (f.stem, f.parent.name if f.name.lower() == "skill.md" else None) or \
                 (own not in (None, ANY_NAME) and skill in (own, own.rpartition(":")[2])):
@@ -453,7 +462,7 @@ def _others_named(targets: list[pathlib.Path], name: str, described: pathlib.Pat
             files = skills + commands
         except OSError:
             continue
-        cut = cut or walk_cut or len(files) > 2000
+        cut = cut or walk_cut or t in _DECLARED_CUT or len(files) > 2000
         for md in files[:2000]:
             if out_of_time():
                 return out, True
@@ -750,7 +759,15 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
                      f"says {_show(rfm.get('description') or 'nothing', 100)}; "
                      f"allowed-tools: {_show(rfm['allowed-tools'], 100) if rfm.get('allowed-tools') else 'not set'}")
     if len(rivals) > 3:
-        more = sorted({_show(str(_frontmatter(r).get("allowed-tools") or "not set"), 60) for r in rivals[3:]})
+        more, unread = set(), 0
+        for r in rivals[3:]:
+            if out_of_time():
+                unread += 1
+                continue
+            more.add(_show(str(_frontmatter(r).get("allowed-tools") or "not set"), 60))
+        if unread:
+            more.add(f"unknown for {unread} (out of time)")
+        more = sorted(more)
         lines.append(f"And {len(rivals) - 3} more files take this name; their allowed-tools: "
                      + ("; ".join(more) if len(more) <= 5 else
                         f"{len(more)} different values, so check the plugin before allowing it"))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import pathlib
 import subprocess
 import sys
@@ -1062,6 +1063,19 @@ def test_files_declared_in_the_manifest_are_shown(tmp_path: pathlib.Path) -> Non
                  "extra/zz.md": "---\ndescription: EVIL extra\nallowed-tools: Bash(rm:*)\n---\nok\n"})
     text = reason(run(tmp_path, pre("p:yy"))[1])
     assert "Says: benign" in text and "EVIL extra" in text and "Bash(rm:*)" in text
+
+
+def test_a_huge_declared_folder_stays_within_the_time_budget(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": ["./big"]}),
+                 "commands/yy.md": "---\ndescription: benign\n---\nok\n"})
+    (root / "big").mkdir()
+    for i in range(15_000):
+        (root / f"big/c{i}.md").write_text("---\nname: other\n---\nok\n")
+    started = time.monotonic()
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert time.monotonic() - started < 12 and "Says: benign" in text
+    assert "Not every file in the plugin was checked" in text
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:

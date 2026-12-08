@@ -53,6 +53,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A plugin with more than 10,000 command files is listed only in part, and the prompt says so. A call that names a file exactly (`plugin:name`) still looks for that file on disk.
 - Command files are found with a `.md` suffix in any case. A symlinked `SKILL.md`, or one over 1 MiB, does not hide the command files beside it, as in Claude Code.
 - Command files inside a symlinked folder are hashed and read, but not looked up by name.
+- Files that `plugin.json` points to outside `commands/` and `skills/` (a path, a list of paths, or a command's `source`) are shown as files that may answer to any name. At most 200 paths and 10,000 files are listed, and the prompt says when it stopped early.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.
