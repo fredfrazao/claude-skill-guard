@@ -23,6 +23,7 @@ from __future__ import annotations  # also runs on the python3 3.9 that ships wi
 import bisect
 import collections
 import errno
+import itertools
 import json
 import os
 import pathlib
@@ -146,6 +147,25 @@ def _uncomment(value: str) -> str:
     return value[:m.start()].rstrip() if m else value
 
 
+def _has_comment(value: str) -> bool:
+    """True when a one-line value has a comment after it, outside its quotes. Claude Code parses a frontmatter
+    that YAML refuses again with such a value quoted whole, comment included, so the prompt shows the line."""
+    if value[:1] not in ("'", '"'):
+        return bool(_COMMENT.search(value))
+    q, i = value[0], 1
+    while i < len(value):
+        if value[i] == "\\" and q == '"':
+            i += 2
+            continue
+        if value[i] == q:
+            if q == "'" and value[i + 1:i + 2] == "'":
+                i += 2
+                continue
+            return "#" in value[i + 1:]
+        i += 1
+    return False
+
+
 def _flow(text: str):
     """A flow list [a, b] of plain or quoted items, or None for anything nested. Commas and brackets inside
     quotes are part of the item."""
@@ -262,22 +282,34 @@ def fm_fields(head: str):
     if re.search("[\r\x85\u2028\u2029]", body) or re.search(r"^[ ]*\t", body, re.M):
         return None
     # A "#" line at the left edge is a comment; an indented one may be part of a value, so it is kept here.
-    lines = [ln for ln in body.split("\n") if ln.strip() and not ln.startswith("#")]
-    if lines and lines[0][:1] == " ":
+    # One "#" at the left edge before a line that goes on with a value is marked: a quoted value may hold it.
+    lines, after_comment = [], False
+    for ln in body.split("\n"):
+        if ln.startswith("#"):
+            after_comment = True
+        elif ln.strip():
+            lines.append((ln, after_comment))
+            after_comment = False
+    if lines and lines[0][0][:1] == " ":
         return None
     out, i = {}, 0
     while i < len(lines):
-        k = _FIELD_KEY.match(lines[i])
+        k = _FIELD_KEY.match(lines[i][0])
         if not k or k.group(2) in out:
             return None
-        value, more = (k.group(3) or "").strip(), []
+        value, more, crossed = (k.group(3) or "").strip(), [], False
         i += 1
         # its value on the next lines: indented, or a "- item" list at the left edge
-        while i < len(lines) and (lines[i][:1] == " " or not value and lines[i].startswith("- ")):
-            more.append(lines[i].strip())
+        while i < len(lines) and (lines[i][0][:1] == " " or not value and lines[i][0].startswith("- ")):
+            more.append(lines[i][0].strip())
+            crossed = crossed or lines[i][1]
             i += 1
-        if more:
+        if more and value and crossed:
+            value = None  # a value begun on the key's line, with a "#" line inside it
+        elif more:
             value = _value_over_lines(value, more)
+        elif _has_comment(value) and not _BLOCK_SCALAR.fullmatch(_uncomment(value)):
+            pass  # the whole line, comment included
         elif _BLOCK_SCALAR.fullmatch(_uncomment(value)):
             value = ""  # an empty block
         elif _uncomment(value)[:1] == "[" and _uncomment(value).endswith("]"):
@@ -481,7 +513,10 @@ def _market_entry(target: pathlib.Path) -> dict:
         catalogs = [default / ".claude-plugin" / "marketplace.json"]
         try:
             known = json.loads((CLAUDE / "plugins" / "known_marketplaces.json").read_text(encoding="utf-8"))
-            info = known.get(market) if isinstance(known, dict) else None
+            # the cache folder has the name with every character outside [A-Za-z0-9_-] made "-"
+            names = [k for k in known if k == market] + [k for k in known if k != market and _cache_name(k) == market] \
+                if isinstance(known, dict) else []
+            info = known.get(names[0]) if names else None
             where = info.get("installLocation") if isinstance(info, dict) else None
             source = info.get("source") if isinstance(info, dict) else None
             path = source.get("path") if isinstance(source, dict) else None
@@ -500,11 +535,17 @@ def _market_entry(target: pathlib.Path) -> dict:
             except (OSError, ValueError, RecursionError):
                 continue
             plugins = data.get("plugins") if isinstance(data, dict) else None
-            for e in plugins if isinstance(plugins, list) else []:
-                if isinstance(e, dict) and e.get("name") == plugin:
-                    _ENTRIES[target] = e
-                    return e
+            entries = [e for e in plugins if isinstance(e, dict)] if isinstance(plugins, list) else []
+            for e in [e for e in entries if e.get("name") == plugin] + \
+                     [e for e in entries if isinstance(e.get("name"), str) and _cache_name(e["name"]) == plugin]:
+                _ENTRIES[target] = e
+                return e
     return _ENTRIES[target]
+
+
+def _cache_name(name: str) -> str:
+    """The folder name Claude Code gives a marketplace or plugin under plugins/cache."""
+    return re.sub(r"[^a-zA-Z0-9_-]", "-", name)
 
 
 _INSTALLED: list = []
@@ -794,8 +835,12 @@ def _walk(target: pathlib.Path):
         if key in seen:  # symlink loops
             continue
         seen.add(key)
-        try:  # the skill's own SKILL.md first, so the entry cap never leaves it out
-            entries = sorted(current.iterdir(), key=lambda e: (not (current == target and e.name == "SKILL.md"), e))
+        try:  # at most what the entry cap allows, so a huge folder costs no more than that to list and sort
+            entries = list(itertools.islice(current.iterdir(), MAX_ENTRIES - entries_seen + 1))
+            top = target / "SKILL.md"
+            if current == target and top not in entries and (top.is_symlink() or top.exists()):
+                entries.append(top)  # the skill's own SKILL.md is always read, even past the cap
+            entries.sort(key=lambda e: (not (current == target and e.name == "SKILL.md"), e))
         except OSError:
             yield current, "unreadable"
             continue
@@ -831,8 +876,16 @@ def _files(directory: pathlib.Path):
         if kind == "leaves" and entry.is_file() and entry.suffix.lower() in TEXT_SUFFIXES:
             yield entry, "file"  # Claude Code follows it, so it is read too
             yield entry, "leaves"
-        elif kind in ("file", "leaves"):
+        elif kind in ("file", "leaves", "truncated", "late", "unreadable"):
             yield entry, kind
+
+
+def _longer(path: pathlib.Path) -> bool:
+    """True when a file holds more than the MAX_FILE_BYTES the checks read."""
+    try:
+        return path.stat().st_size > MAX_FILE_BYTES
+    except OSError:
+        return True
 
 
 def rel_name(path: pathlib.Path, target: pathlib.Path) -> str:
@@ -862,6 +915,12 @@ def scan(directory: pathlib.Path) -> tuple[list[str], list[str]]:
         if kind == "leaves":
             notes.append(f"{rel} (symlink out of the skill)")
             continue
+        if kind in ("truncated", "late"):
+            notes.append("files after the first 10,000 entries" if kind == "truncated" else "files after the time ran out")
+            break
+        if kind == "unreadable":
+            notes.append(f"{rel} (could not be listed)")
+            continue
         count += 1
         if count > MAX_FILES or total > MAX_TOTAL_BYTES:
             notes.append(f"files after the first {count - 1} ({total:,} bytes)")
@@ -876,6 +935,8 @@ def scan(directory: pathlib.Path) -> tuple[list[str], list[str]]:
             notes.append(f"{rel} (could not be read)")
             continue
         total += len(raw)
+        if len(raw) == MAX_FILE_BYTES and _longer(f):
+            notes.append(f"{rel} (only its first 1 MB)")
         hits += phrase_hits(rel, raw, f.suffix.lower())
     return hits, notes
 

@@ -14,7 +14,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 
 - The SHA-256 covers every file of the skill in full: images, binaries, `node_modules`, and where each symlink points.
 - File permissions are not in the SHA-256. A browser cannot read them, and the site has to give the same hash.
-- The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read".
+- The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read", so that version is asked about each time.
 - Files in `node_modules`, `.git`, `__pycache__` and virtual environments are only hashed, except the skill and command files Claude Code loads from there, which are read.
 - A skill with more than 10,000 files and folders, or more than 200 MB, is hashed only in part. The site may then show another SHA-256 than the plugin.
 - File names in the prompt are cleaned of control characters.
@@ -60,6 +60,8 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - Up to 10,000 commands and skills are listed per plugin, and the prompt says when it stopped early.
 - Past that cap, a call that names a file exactly (`plugin:name`) still looks for that file on disk.
 - `description` and `allowed-tools` are read the same way, plus comments, lists, `>` and `|` blocks and values over several lines. Quoted values are shown with their escapes undone, as YAML reads them. When a value is written in another form (an alias, a tag, an escape YAML does not have), the prompt says it is unknown instead of not set.
+- A value with a comment after it on the key's line is shown whole, comment included. Claude Code reads a frontmatter YAML refuses a second time, and then the comment is part of the value.
+- A long description or tool list is cut in the prompt, which then says how many characters it left out.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.

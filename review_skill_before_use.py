@@ -26,6 +26,7 @@ from __future__ import annotations  # also runs on the python3 3.9 that ships wi
 
 import datetime
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -172,6 +173,12 @@ def _fm_name(path: pathlib.Path) -> str | None:
 UNREAD = "unknown (written in a way the guard does not read for sure: check the file)"
 
 
+def _cut(text: str, limit: int) -> str:
+    """_show(), saying how much was left out: a long value must not hide its tail."""
+    shown = _show(text, limit)
+    return shown if len(text) <= limit else f"{shown} (+{len(text) - limit + 1:,} characters not shown)"
+
+
 def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
     """description and allowed-tools as Claude Code reads them, or UNREAD when the frontmatter is not plain
     enough to be sure; a key that is not there is left out."""
@@ -184,8 +191,9 @@ def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
     out = {}
     for key in ("description", "allowed-tools"):
         value = fields.get(key, "") if fields is not None else UNREAD
-        if isinstance(value, list):
-            value = ", ".join(value[:50])
+        if isinstance(value, list):  # Claude Code keeps the text items; nulls and empty ones add nothing
+            items = [v for v in value if v]
+            value = ", ".join(items[:50]) + (f" (+{len(items) - 50} more)" if len(items) > 50 else "")
         if value is None:
             value = UNREAD
         if value:
@@ -332,17 +340,20 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
 def _skill_items(base: pathlib.Path, budget: list, default: bool, plugin: str = "") -> list:
     """Skills in a skills folder: a SKILL.md right in it makes it one skill (named by its frontmatter name
     without the plugin prefix, or by the folder for a declared one, or "skills"); else each subfolder (a
-    symlinked one too) with a SKILL.md, named by the folder, cleaned the way Claude Code cleans names."""
-    top = base / "SKILL.md"
+    symlinked one too) with a SKILL.md, named by the folder, cleaned the way Claude Code cleans names.
+    A symlinked SKILL.md may be refused, so the subfolders are listed too."""
+    top, found = base / "SKILL.md", []
     if _loadable(top, follow=True):
         own = _frontmatter_name(top)
         if own and own != ANY_NAME and plugin and own.startswith(plugin + ":"):
             own = own[len(plugin) + 1:]  # Claude Code takes off the plugin's own prefix and cleans the rest
         name = ANY_NAME if own == ANY_NAME else _sanitized(own or ("skills" if default else base.name))
-        return [_Item((top, name, ()))]
-    found = []
+        found.append(_Item((top, name, ())))
+        if not top.is_symlink():
+            return found
+        # Claude Code refuses a link that leaves the plugin or goes through .mcpb-cache, then loads the subfolders
     try:
-        entries = sorted(base.iterdir()) if base.is_dir() else []
+        entries = sorted(itertools.islice(base.iterdir(), max(budget[0], 0) + 1)) if base.is_dir() else []
     except OSError:
         budget[1] = True
         return found
@@ -573,7 +584,7 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
             if isinstance(commands, dict):
                 entry = commands.get(key)
                 if tools_of(entry) and not str(entry.get("source", "")).endswith("/"):
-                    return _show(tools_of(entry), 100)
+                    return _cut(tools_of(entry), 300)
                 plugin_commands.append((t, commands))
     names: dict = {}
     checked = 0
@@ -595,8 +606,8 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
                     maybe.append(tools_of(entry))
             elif own is not None and skill in (own, own.rpartition(":")[2]) and not exact:
                 exact = tools_of(entry)
-    maybe = [_show(m, 100) for m in maybe if m != exact]  # compared in full, shortened only to show
-    exact = _show(exact, 100) if exact else ""
+    maybe = [_cut(m, 300) for m in maybe if m != exact]  # compared in full, shortened only to show
+    exact = _cut(exact, 300) if exact else ""
     if not maybe:
         return exact
     unread = " or ".join(maybe[:3]) + (f" (+{len(maybe) - 3} more)" if len(maybe) > 3 else "") \
@@ -691,7 +702,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
             notes.append(f"files after the first {files}: the check ran out of time")
             complete = False
             break
-        head, h = b"", hashlib.sha256()
+        head, h, h_size = b"", hashlib.sha256(), 0
         try:
             with path.open("rb") as fh:
                 while True:
@@ -701,6 +712,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
                     if len(head) < MAX_FILE_BYTES:
                         head += chunk[: MAX_FILE_BYTES - len(head)]
                     h.update(chunk)
+                    h_size += len(chunk)
                     hashed += len(chunk)
                     if hashed > MAX_HASH_BYTES or out_of_time():
                         raise _OutOfBudget
@@ -728,6 +740,9 @@ def _inspect_one(target: pathlib.Path) -> dict:
                 scan_full = True
                 complete = False  # what was not checked could do anything: ask about this version each time
             continue
+        if len(head) == MAX_FILE_BYTES and h_size > MAX_FILE_BYTES:
+            notes.append(f"{shown} (only its first 1 MB checked)")
+            complete = False  # the rest was hashed but not checked: ask about this version each time
         text = decode(head)
         if rel == "SKILL.md" and target.is_dir():
             text = _blank_name(text)
@@ -866,11 +881,11 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     root = next((t for t in targets if described and _under(described, t)), None)
     set_desc = _entry_field(root, "description").get(described) if root is not None else None
     if set_desc:
-        lines.append(f"Says (set in plugin.json or marketplace.json): {_show(set_desc, 160)}")
+        lines.append(f"Says (set in plugin.json or marketplace.json): {_cut(set_desc, 160)}")
     elif fm.get("description"):
-        lines.append(f"Says: {_show(fm['description'], 160)}")
+        lines.append(f"Says: {_cut(fm['description'], 160)}")
     override = _manifest_tools(targets, name)
-    own_tools = _show(fm["allowed-tools"], 100) if fm.get("allowed-tools") else ""
+    own_tools = _cut(fm["allowed-tools"], 300) if fm.get("allowed-tools") else ""
     if override == TOO_MANY:
         lines.append("allowed-tools: unknown (plugin.json or marketplace.json has too many commands to check)"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))
@@ -890,8 +905,8 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
             rfm["description"] = _entry_field(root, "description")[r]
         where = (f"{_source(root)}: " if len(targets) > 1 else "") + _show(rel_name(r, root), 80)
         lines.append(f"Or, if Claude Code picks {where} for this name: "
-                     f"says {_show(rfm.get('description') or 'nothing', 100)}; "
-                     f"allowed-tools: {_show(rfm['allowed-tools'], 100) if rfm.get('allowed-tools') else 'not set'}")
+                     f"says {_cut(rfm.get('description') or 'nothing', 100)}; "
+                     f"allowed-tools: {_cut(rfm['allowed-tools'], 300) if rfm.get('allowed-tools') else 'not set'}")
     if len(rivals) > 3:
         more, unread = set(), 0
         for r in rivals[3:]:

@@ -155,6 +155,19 @@
   var COMMENT = /(?:^|[ \t])#/;
   var QUOTED_END = /^[ \t]*(?:[ \t]#.*)?$/;
   var NULLS = ["", "~", "null", "Null", "NULL"];
+  function hasComment(value) {  // _has_comment()
+    if (value[0] !== "'" && value[0] !== '"') return COMMENT.test(value);
+    var q = value[0], i = 1;
+    while (i < value.length) {
+      if (value[i] === "\\" && q === '"') { i += 2; continue; }
+      if (value[i] === q) {
+        if (q === "'" && value[i + 1] === "'") { i += 2; continue; }
+        return value.slice(i + 1).indexOf("#") >= 0;
+      }
+      i++;
+    }
+    return false;
+  }
   function uncomment(value) {
     var m = COMMENT.exec(value);
     return m ? value.slice(0, m.index).replace(new RegExp(PY_WS + "+$"), "") : value;
@@ -239,17 +252,27 @@
     if (body === false) return null;
     body = body.replace(/\r\n/g, "\n");
     if (/[\r\x85\u2028\u2029]/.test(body) || /^[ ]*\t/m.test(body)) return null;
-    var lines = body.split("\n").filter(function (ln) { return pyStrip(ln) && ln[0] !== "#"; });
+    var lines = [], crossedAt = [], afterComment = false;
+    body.split("\n").forEach(function (ln) {
+      if (ln[0] === "#") afterComment = true;
+      else if (pyStrip(ln)) { lines.push(ln); crossedAt.push(afterComment); afterComment = false; }
+    });
     if (lines.length && lines[0][0] === " ") return null;
     var out = Object.create(null), i = 0;
     while (i < lines.length) {
       var k = FIELD_KEY.exec(lines[i]);
       if (!k || k[0].length !== lines[i].length || k[2] in out) return null;
-      var value = pyStrip(k[3] || ""), more = [];
+      var value = pyStrip(k[3] || ""), more = [], crossed = false;
       i++;
-      while (i < lines.length && (lines[i][0] === " " || !value && lines[i].indexOf("- ") === 0)) { more.push(pyStrip(lines[i])); i++; }
+      while (i < lines.length && (lines[i][0] === " " || !value && lines[i].indexOf("- ") === 0)) {
+        more.push(pyStrip(lines[i]));
+        crossed = crossed || crossedAt[i];
+        i++;
+      }
       var bare = uncomment(value);
-      if (more.length) value = valueOverLines(value, more);
+      if (more.length && value && crossed) value = undefined;  // a value begun on the key's line, with a "#" line inside it
+      else if (more.length) value = valueOverLines(value, more);
+      else if (hasComment(value) && !BLOCK_SCALAR.test(bare)) { /* the whole line, comment included */ }
       else if (BLOCK_SCALAR.test(bare)) value = "";
       else if (bare[0] === "[" && bare.slice(-1) === "]") value = flowList(bare);
       else value = scalar(value);
@@ -264,7 +287,10 @@
     var out = {};
     ["description", "allowed-tools"].forEach(function (key) {
       var value = fields === null ? UNREAD : (key in fields ? fields[key] : "");
-      if (Array.isArray(value)) value = value.slice(0, 50).join(", ");
+      if (Array.isArray(value)) {
+        var items = value.filter(Boolean);
+        value = items.slice(0, 50).join(", ") + (items.length > 50 ? " (+" + (items.length - 50) + " more)" : "");
+      }
       if (value === undefined) value = UNREAD;
       if (value) out[key] = value;
     });
@@ -283,6 +309,7 @@
       }
       var raw = f.bytes.subarray(0, P.maxFileBytes);
       total += raw.length;
+      if (f.bytes.length > P.maxFileBytes) notes.push(show(f.path) + " (only its first 1 MB)");
       var text = decode(raw).replace(NOISE, "");
       var flat = text.replace(WS, " ");
       var pattern = CODE.has(suffix(f.path)) ? PHRASES_CODE : PHRASES;
@@ -343,6 +370,10 @@
           complete = false;
         }
         continue;
+      }
+      if (f.bytes.length > P.maxFileBytes) {
+        notes.push(shown + " (only its first 1 MB checked)");
+        complete = false;
       }
       var text = decode(raw);
       if (f.path === "SKILL.md") text = blankName(text);
