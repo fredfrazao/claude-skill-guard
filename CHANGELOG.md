@@ -14,6 +14,13 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 - **Fix: the right skill is reviewed.** The plugin version comes from `installed_plugins.json`, and names with spaces or accents, frontmatter names, nested skills and `.claude/commands` are found.
 - A load command whose skill is not found is blocked. A plugin skill whose files are not found is asked about.
 - A plugin skill or command is reviewed with its whole plugin, `plugin.json` included, so its manifest cannot point the name at a file the prompt did not show.
+- **Fix: the prompt describes the file Claude Code loads.** Plugin commands and skills are found the way Claude Code finds them: from `plugin.json`, the marketplace entry, `commands/` and `skills/`, with Claude Code's own names and order. Every other file that answers to the name is shown with what it says and allows.
+- A description or allowed tools set in `plugin.json` or the marketplace entry are shown, and say where they come from.
+- **Fix: the frontmatter is read as YAML reads it.** Quotes, escapes, comments, lists and `>` or `|` blocks are read, on the hook and on the site. A value written in a form the guard cannot be sure of is shown as unknown instead of not set.
+- A value with a comment after it is shown whole, since Claude Code keeps the comment when it parses the frontmatter a second time.
+- A long description or tool list says how much the prompt left out, and empty list items are left out.
+- A text file over 1 MB is listed under "Not read", and that version is asked about each time.
+- The concealment check says when it could not walk the whole skill.
 - Commands in folders (`.claude/commands/deploy/SKILL.md`) are found.
 - Allowing several skills of one name in a single prompt lets each of them run its load commands.
 - A file that starts with `#!` is listed as a script.
