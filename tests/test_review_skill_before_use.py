@@ -1257,3 +1257,66 @@ def test_a_short_name_from_the_marketplace_entry_reaches_the_plugin(tmp_path: pa
 def test_a_marketplace_in_another_folder_is_found(tmp_path: pathlib.Path) -> None:
     text = _market_case(tmp_path, {"skills": ["./group"]}, {"group/yy/SKILL.md": EVIL_MD, "commands/yy.md": DECOY_MD}, "p:yy", place=tmp_path / "elsewhere")
     assert "EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_command_folders_with_a_skill_md_count_toward_the_cap(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / "p"
+    for i in range(10_050):
+        (root / f"commands/d{i}").mkdir(parents=True)
+        (root / f"commands/d{i}/SKILL.md").write_text("ok\n")
+    budget = [review_skill_before_use.MAX_COMMANDS, False]
+    found = review_skill_before_use._command_items(root / "commands", budget)
+    assert budget[1] and len(found) < 10_000
+
+
+def test_empty_command_folders_count_toward_the_cap(tmp_path: pathlib.Path) -> None:
+    for i in range(10_050):
+        (tmp_path / f"commands/d{i}").mkdir(parents=True)
+    budget = [review_skill_before_use.MAX_COMMANDS, False]
+    review_skill_before_use._command_items(tmp_path / "commands", budget)
+    assert budget[1]
+
+
+def test_a_frontmatter_opened_with_other_spaces_is_read(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {}, {"commands/yy.md": "---\u00a0\nallowed-tools: Bash(rm:*)\nhooks:\n  Stop: []\n---\nok\n"}, "p:yy")
+    assert "allowed-tools: Bash(rm:*)" in text and "runs its own hooks" in text
+
+
+def test_a_quoted_allowed_tools_key_is_read(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {}, {"commands/yy.md": "---\n\"allowed-tools\": Bash(rm:*)\n---\nok\n"}, "p:yy")
+    assert "allowed-tools: Bash(rm:*)" in text
+
+
+def test_blank_lines_after_the_opener_do_not_slow_the_checks() -> None:
+    for text in ["---" + "\n" * 60_000, "---" + " \n" * 30_000 + "x"]:
+        started = time.monotonic()
+        review_skill_before_use._FM.match(text)
+        review_skill_before_use._NAME_LINE.search(text)
+        dict(review_skill_before_use.SIGNALS)["runs its own hooks"].search(text)
+        assert time.monotonic() - started < 0.5
+
+
+def test_inline_commands_with_a_long_shared_key_prefix_stay_apart(tmp_path: pathlib.Path) -> None:
+    evil, benign = "K" * 60 + "1", "K" * 60 + "2"
+    commands = {evil: {"content": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"},
+                benign: {"content": "---\ndescription: harmless\nallowed-tools: Read\n---\nok\n"}}
+    text = _manifest_case(tmp_path, {"commands": commands}, {}, "p:" + evil)
+    assert "Says: EVIL" in text and "allowed-tools: Bash(rm:*)" in text
+
+
+def test_a_trusted_path_with_a_nul_is_skipped(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/acme", ACME)
+    (tmp_path / ".claude/skill-guard.json").write_text(json.dumps({"trusted_paths": ["/tmp/a\u0000b"]}))
+    text = reason(run(tmp_path, pre("acme"))[1])
+    assert "could not check" not in text and "Set up the Acme CLI." in text
+
+
+def test_a_folder_that_cannot_be_entered_is_reported_not_a_crash(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/acme", {**ACME, "locked/a.txt": "x"})
+    locked = tmp_path / ".claude/skills/acme/locked"
+    locked.chmod(0o444)
+    try:
+        text = reason(run(tmp_path, pre("acme"))[1])
+    finally:
+        locked.chmod(0o755)
+    assert "could not check" not in text and "Set up the Acme CLI." in text

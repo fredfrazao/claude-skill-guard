@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _frontmatter_name, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _JS_S, _frontmatter_name, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -68,11 +68,14 @@ _PS_SEP = r"(?:[ \t:]|[`\\]\r?\n)+[\"']?"
 _PS_B64 = r"(?=[A-Za-z]{0,400}[0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?=[\"'` \t\r\n;)|>&},.]|$)"
 _PS_LONG = r"(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)(?![\w-])"
 
+# The frontmatter opener Claude Code accepts (JavaScript \s after ---, up to a line break), without the
+# line break in the class so that it cannot backtrack over blank lines.
+_OPENER = _JS_S.replace("\n", "") + "*"
 SIGNALS = [
     ("runs shell when it loads", re.compile(r"!`[^`\n]+`|^```!", re.M)),
     # `hooks:` in the frontmatter: Claude Code runs those commands on its events (Stop, PreToolUse...)
     # for as long as the skill is active, outside the hooks in settings.json.
-    ("runs its own hooks", re.compile(r"^---[ \t]*\r?\n(?:(?!---)[^\n]*\n)*?([\"']?hooks[\"']?[ \t]*:)")),
+    ("runs its own hooks", re.compile("^---" + _OPENER + r"\n(?:(?!---)[^\n]*\n)*?([\"']?hooks[\"']?[ \t]*:)")),
     ("network", re.compile(r"\b(?:curl|wget|Invoke-WebRequest|requests\.(?:get|post|put)|urllib\.request|httpx\.|"
                            r"fetch\(|nc" + _S + r"+-|scp|rsync)\b|https?://", re.I | re.A)),
     ("installs software", re.compile(r"\b(?:pip3?|npm|pnpm|yarn|brew|apt(?:-get)?|cargo|gem|go)" + _S + r"+(?:install|add|get)\b"
@@ -128,18 +131,23 @@ SIGNALS = [
 ]
 # The host of a URL: after any user@ part, a name with a dot or an IPv4 address.
 _DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.I | re.A)
-_FM = re.compile(r"---[ \t]*\r?\n(.*?)\r?\n---", re.S)
+_FM = re.compile("---" + _OPENER + "\n(.*?)\r?\n---", re.S)  # the opener Claude Code accepts
 # The skill's own name in the frontmatter is not something it does: blanked before the checks run, but only a
 # plain name inside a frontmatter that is closed (otherwise Claude Code reads the line as part of the body).
-_NAME_LINE = re.compile(r"^(---[ \t]*\r?\n(?:(?!---)[^\n]*\n)*?)(name[ \t]*:[ \t]*[\"']?[A-Za-z0-9][A-Za-z0-9._ -]{0,80}[\"']?[ \t]*)"
+_NAME_LINE = re.compile("^(---" + _OPENER + r"\n(?:(?!---)[^\n]*\n)*?)(name[ \t]*:[ \t]*[\"']?[A-Za-z0-9][A-Za-z0-9._ -]{0,80}[\"']?[ \t]*)"
                         r"(?=\r?\n(?:(?!---)[^\n]*\n)*?---)", re.A)
 
 
 _INLINE: dict = {}  # commands written inside plugin.json ("content"), under a path that stands for them
 
 
+_FM_NAMES: dict = {}
+
+
 def _fm_name(path: pathlib.Path) -> str | None:
-    return _name_in(_INLINE[path]) if path in _INLINE else _frontmatter_name(path)
+    if path not in _FM_NAMES:
+        _FM_NAMES[path] = _name_in(_INLINE[path]) if path in _INLINE else _frontmatter_name(path)
+    return _FM_NAMES[path]
 
 
 def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
@@ -153,10 +161,10 @@ def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
         return {}
     out = {}
     for key in ("description", "allowed-tools"):
-        k = re.search(rf"^{key}:[ \t]*(.*)$", m.group(1), re.M)
+        k = re.search(rf"^([\"']?){key}\1[ \t]*:[ \t]*(.*)$", m.group(1), re.M)
         if not k:
             continue
-        value = k.group(1).strip()
+        value = k.group(2).strip()
         if not value:  # a YAML list on the next lines: "  - Read"
             items = []
             for ln in m.group(1)[k.end():].split("\n")[1:51]:
@@ -248,6 +256,10 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
     ".md" taken off. Symlinked folders are not walked; their files are still hashed and read by _walk."""
     found, unreadable = [], []
     for root, dirs, files in os.walk(base, onerror=unreadable.append):
+        budget[0] -= 1  # folders count too: one with a SKILL.md, or an empty one, has no file to count
+        if budget[0] <= 0 or out_of_time():
+            budget[1] = True
+            return found
         dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
         here = pathlib.Path(root)
         skill_md = next((here / f for f in sorted(files) if f.lower() == "skill.md"
@@ -294,7 +306,12 @@ def _skill_items(base: pathlib.Path, budget: list, default: bool) -> list:
         if budget[0] <= 0 or out_of_time():
             budget[1] = True
             break
-        if not _skipped_dir(d.name) and d.is_dir() and _loadable(d / "SKILL.md", follow=True):
+        try:
+            folder = not _skipped_dir(d.name) and d.is_dir()
+        except OSError:
+            budget[1] = True
+            continue
+        if folder and _loadable(d / "SKILL.md", follow=True):
             found.append(_Item((d / "SKILL.md", _sanitized(d.name), ())))
     return found
 
@@ -325,8 +342,13 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
             elif path.name.endswith(".md") and _loadable(path, follow=True):
                 declared.append(_Item((path, path.name[:-3], ())))
     for commands in (c for c in sources if isinstance(c, dict)):
+        if len(commands) > MAX_COMMANDS:
+            budget[1] = True
         for key, entry in list(commands.items())[:MAX_COMMANDS]:
-            if not isinstance(entry, dict) or out_of_time():
+            if out_of_time():
+                budget[1] = True
+                break
+            if not isinstance(entry, dict):
                 continue
             source, content = entry.get("source"), entry.get("content")
             if isinstance(source, str):
@@ -338,7 +360,8 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
                 elif _loadable(path, follow=True):
                     declared.append(_Item((path, str(key), ())))
             elif isinstance(content, str):
-                stand_in = target / ".claude-plugin" / f"plugin.json (command {_show(str(key), 60)})"
+                where = "plugin.json" if commands is _manifest(target).get("commands") else "marketplace.json"
+                stand_in = target / ".claude-plugin" / f"{where} (command {len(inline) + 1}: {_show(str(key), 60)})"
                 _INLINE[stand_in] = content
                 inline.append(_Item((stand_in, str(key), ())))
     default_commands = _command_items(target / "commands", budget) if (target / "commands").is_dir() else []
@@ -653,8 +676,11 @@ def _trusted(target: pathlib.Path) -> bool:
         p = os.path.expanduser(str(p).strip()) if isinstance(p, str) else ""
         if not p or not os.path.isabs(p):
             continue  # "" or a relative path would mean the current folder
-        if _under(real, pathlib.Path(p).resolve()):
-            return True
+        try:
+            if _under(real, pathlib.Path(p).resolve()):
+                return True
+        except (OSError, ValueError, RuntimeError):  # a NUL, a loop: that entry is skipped
+            continue
     return False
 
 

@@ -316,11 +316,16 @@ def _market_entry(target: pathlib.Path) -> dict:
     return _ENTRIES[target]
 
 
+_INSTALLED: list = []
+
+
 def _installed() -> list[tuple[str, pathlib.Path]]:
     """(name, folder) of every plugin Claude Code may load here, from installed_plugins.json (every scope: a
     project plugin also loads in other folders of its repository) under both the marketplace entry's name and
     the manifest's, plus the cache folders it does not list. A plugin whose manifest cannot be read is listed
-    under ANY_NAME too."""
+    under ANY_NAME too. Read once per call of the hook."""
+    if _INSTALLED:
+        return _INSTALLED[0]
     try:
         data = json.loads((CLAUDE / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
         installs = data.get("plugins") if isinstance(data, dict) else None
@@ -359,6 +364,7 @@ def _installed() -> list[tuple[str, pathlib.Path]]:
         if root in _unreadable:
             names.add(ANY_NAME)
         result += [(n, root) for n in names]
+    _INSTALLED.append(result)
     return result
 
 
@@ -585,15 +591,20 @@ def _walk(target: pathlib.Path):
             if entries_seen > MAX_ENTRIES:
                 yield entry, "truncated"
                 return
-            if entry.is_symlink():
+            try:
+                link, is_dir, is_file = entry.is_symlink(), entry.is_dir(), entry.is_file()
+            except OSError:  # a folder that can be listed but not entered (no x bit)
+                yield entry, "unreadable"
+                continue
+            if link:
                 if not _inside(entry, root):
                     yield entry, "leaves"
                     continue
                 yield entry, "link"  # where it points is part of the hash, even when its target was walked already
             skip = skipped or entry.name in SKIP_DIRS
-            if entry.is_dir():
+            if is_dir:
                 stack.append((entry, skip))
-            elif entry.is_file():
+            elif is_file:
                 yield entry, ("other" if skip or entry.suffix.lower() not in TEXT_SUFFIXES else "file")
 
 
