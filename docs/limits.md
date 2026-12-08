@@ -5,6 +5,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 ## What it does not do
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
+- Only common invisible characters are taken out before matching (zero-width ones, U+2060, U+FEFF). Others, such as tag characters or a soft hyphen, can still break a phrase.
 - The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
 - The prompt only covers the Skill tool. A skill you type yourself (`/skill`) gets the warning and no prompt; its load commands still need a version you allowed, and the hooks in its frontmatter are not checked.
 - Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
@@ -17,7 +18,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read", so that version is asked about each time.
 - Files in `node_modules`, `.git`, `__pycache__` and virtual environments are only hashed, except the skill and command files Claude Code loads from there, which are read.
 - A skill with more than 10,000 files and folders, or more than 200 MB, is hashed only in part. The site may then show another SHA-256 than the plugin.
-- File names in the prompt are cleaned of control characters.
+- File names and values in the prompt are cleaned of control characters, bidi marks and line separators.
 - The site reads `SKILL.md` by that exact name. On a Mac, Claude Code also opens a `skill.md`, so for such a skill the site can show no description.
 - A script is a file with a script suffix, one that starts with `#!`, or one marked executable. The site cannot see the executable mark or symlinks, so for those skills it can show another result.
 
@@ -45,7 +46,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - When one of those places could not be read in full, the load commands wait until each place is allowed on its own.
 - In a plugin with more than 500 text files, the skill's own files may be among those not checked. The prompt then says so, and asks each time.
 - A marketplace entry can add commands and skills and set a command's allowed tools, from outside the plugin folder. The prompt shows what it and `plugin.json` set, including tools set for a command whose name it cannot read.
-- The marketplace entry is not in the SHA-256, so changing it later does not ask again. The files it can point to are inside the plugin, and those are hashed.
+- The marketplace entry is part of the plugin's SHA-256, so changing it later asks again. The site does not see it, so for such a plugin it can show another SHA-256.
 - When several skills answer to one name and the docs do not say which one loads, the prompt covers all of them.
 - Inside a plugin, the prompt also names the other files that answer to the name, or whose name it cannot read.
 - When several files answer to the same name (by frontmatter, file or folder name), in a plugin or in your own skill folders, the prompt shows what the first three say and the tools they allow. Past three, it gives how many more there are and their tools.
@@ -76,7 +77,7 @@ The summary is a text match, not a review:
 
 - "network" means a URL or `curl` appears in a file, not that the skill will call it.
 - "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count). A script that saves a file and runs it later shows up as network and scripts.
-- "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line. Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
+- "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line (for a pipe, before any `;`). Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
 
 ## Other cases
 

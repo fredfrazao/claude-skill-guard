@@ -22,12 +22,56 @@ import review_skill_before_use as review  # noqa: E402
 OUT = ROOT / "web" / "skill-guard-patterns.js"
 
 
+_PY_SPACE = " \\t\\n\\r\\f\\v"  # what \\s is in Python with re.A
+
+
+def to_js(source: str, multiline: bool, dotall: bool, ascii_: bool) -> str:
+    """The pattern written so a JavaScript regex without "u" reads it as Python does. In JavaScript "." also
+    stops at \\r, U+2028 and U+2029, "^" and "$" in multiline mode also take them as line breaks, and \\s is
+    Unicode whitespace; in Python only \\n breaks a line, and \\s with re.A is ASCII."""
+    out, i, in_class = [], 0, False
+    while i < len(source):
+        ch = source[i]
+        if ch == "\\":
+            pair = source[i:i + 2]
+            if ascii_ and pair in ("\\s", "\\S"):
+                if in_class:
+                    assert pair == "\\s", source[:40]  # [\\S] would need a negated class inside a class
+                    out.append(_PY_SPACE)
+                else:
+                    out.append(("[" if pair == "\\s" else "[^") + _PY_SPACE + "]")
+            else:
+                out.append(pair)
+            i += 2
+            continue
+        if in_class:
+            in_class = ch != "]"
+            out.append(ch)
+        elif ch == "[":
+            j = i + 1 + (source[i + 1:i + 2] == "^")
+            j += source[j:j + 1] == "]"  # a "]" first in a class is a literal
+            out.append(source[i:j])
+            in_class, i = True, j
+            continue
+        elif ch == "." and not dotall:
+            out.append("[^\\n]")
+        elif ch == "^" and multiline:
+            out.append("(?<![^\\n])")
+        elif ch == "$" and multiline:
+            out.append("(?![^\\n])")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def rx(pattern: re.Pattern[str]) -> dict:
     # Every pattern must use ASCII semantics (re.A), which is what a JavaScript regex without "u" has.
     assert pattern.flags & re.ASCII or not pattern.flags & re.IGNORECASE, pattern.pattern[:40]
-    flags = ("i" if pattern.flags & re.IGNORECASE else "") + ("m" if pattern.flags & re.MULTILINE else "") \
-        + ("s" if pattern.flags & re.DOTALL else "")
-    return {"source": pattern.pattern, "flags": flags}
+    multiline, dotall = bool(pattern.flags & re.MULTILINE), bool(pattern.flags & re.DOTALL)
+    flags = ("i" if pattern.flags & re.IGNORECASE else "") + ("m" if multiline else "") + ("s" if dotall else "")
+    source = to_js(pattern.pattern, multiline, dotall, bool(pattern.flags & re.ASCII))
+    return {"source": source, "flags": flags}
 
 
 def patterns() -> dict:

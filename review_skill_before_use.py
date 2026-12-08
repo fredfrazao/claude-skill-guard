@@ -36,6 +36,7 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True  # no __pycache__ beside the scripts: the plugin's own folder stays as installed
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
@@ -179,6 +180,26 @@ def _cut(text: str, limit: int) -> str:
     return shown if len(text) <= limit else f"{shown} (+{len(text) - limit + 1:,} characters not shown)"
 
 
+def _tools_shown(value: str) -> str:
+    """allowed-tools for the prompt. Claude Code splits it on commas and spaces outside parentheses, and one
+    item that is just "*" makes it every tool."""
+    items, depth, current = [], 0, ""
+    for ch in value:
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        if not depth and (ch == "," or ch.isspace()):
+            items.append(current)
+            current = ""
+        else:
+            current += ch
+    items.append(current)
+    if value != UNREAD and "*" in items:
+        return f"* (every tool; the file says: {_cut(value, 200)})"
+    return _cut(value, 300)
+
+
 def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
     """description and allowed-tools as Claude Code reads them, or UNREAD when the frontmatter is not plain
     enough to be sure; a key that is not there is left out."""
@@ -189,7 +210,7 @@ def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
         return {"description": UNREAD, "allowed-tools": UNREAD}  # there, but it could not be read
     fields = fm_fields(head)
     out = {}
-    for key in ("description", "allowed-tools"):
+    for key in ("description", "allowed-tools", "when_to_use"):
         value = fields.get(key, "") if fields is not None else UNREAD
         if isinstance(value, list):  # Claude Code keeps the text items; nulls and empty ones add nothing
             items = [v for v in value if v]
@@ -296,8 +317,10 @@ def _icu_case(path: pathlib.Path) -> list:
 
 
 def _parts(rel: pathlib.Path) -> tuple:
-    """A relative path split the way Claude Code splits a command's path: on "/", "\\" and ":"."""
-    return tuple(p for part in rel.parts for p in re.split(r"[\\\\:]", part))
+    """A relative path split the way Claude Code splits a command's path: folders on "/", "\\" and ":", the
+    file's own name on ":" only."""
+    *folders, last = rel.parts or ("",)
+    return tuple(p for part in folders for p in re.split(r"[\\\\:]", part)) + tuple(last.split(":"))
 
 
 def _command_items(base: pathlib.Path, budget: list) -> list:
@@ -318,7 +341,7 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
             dirs[:] = []  # Claude Code stops walking at a SKILL.md, whatever its size
             loadable = sorted((v for v in variants if _loadable(v, follow=False)), key=_icu_case)
             if loadable:  # then the folder is one command; with SKILL.md in several cases, each is shown
-                rel = _parts(here.relative_to(base))
+                rel = _parts(here.relative_to(base) / "SKILL.md")[:-1]  # every part is a folder
                 found += [_Item((v, ":".join(rel) or base.name, tuple(rel[:-1]))) for v in loadable]
                 continue
         skill_md = None
@@ -418,7 +441,7 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
                     declared += [_Item((i.path, ANY_NAME, i.ns)) for i in _command_items(path, budget)]
                 elif _loadable(path, follow=True) and source.endswith("/"):  # Claude Code then names it by its file
                     declared.append(_Item((path, path.name[:-3] if path.name.endswith(".md") else path.name, ())))
-                elif _loadable(path, follow=True):
+                elif _loadable(path, follow=True) and source.endswith(".md"):  # Claude Code loads no other file
                     declared.append(_Item((path, str(key), tuple(str(key).split(":")[:-1]))))
             elif isinstance(content, str):
                 where = "plugin.json" if commands is _manifest(target).get("commands") else "marketplace.json"
@@ -654,6 +677,27 @@ def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
         return False
 
 
+_CHUNK, _AHEAD = 1 << 16, 1 << 13  # a match starts in its chunk and may run on past it
+
+
+def _find_signals(text: str, shown: str, signals: dict) -> bool:
+    """The first match of each signal not found yet, as 'file:line'. The text is searched one chunk at a time,
+    with the time budget checked between chunks, so one dense file cannot keep the hook past its timeout.
+    Each chunk sees the whole text before it and _AHEAD after it, so the matches are those of one search.
+    False when time ran out before the end."""
+    for start in range(0, len(text) or 1, _CHUNK):
+        if start and out_of_time():
+            return False
+        stop = min(len(text), start + _CHUNK + _AHEAD)
+        for label, pattern in SIGNALS:
+            if label in signals:
+                continue
+            m = pattern.search(text, start, stop)
+            if m and m.start() < start + _CHUNK:
+                signals[label] = f"{shown}:{text.count(chr(10), 0, m.start(1) if pattern.groups else m.start()) + 1}"
+    return True
+
+
 def _record(digest, kind: str, rel: str, content: bytes = b"") -> None:
     """One entry of the skill's SHA-256: kind, the length and bytes of its path, then a fixed-size digest,
     so no two different skills can give the same stream."""
@@ -746,13 +790,10 @@ def _inspect_one(target: pathlib.Path) -> dict:
         text = decode(head)
         if rel == "SKILL.md" and target.is_dir():
             text = _blank_name(text)
-        for label, pattern in SIGNALS:
-            if label in signals:
-                continue
-            m = pattern.search(text)
-            if m:
-                line = text.count("\n", 0, m.start(1) if pattern.groups else m.start()) + 1
-                signals[label] = f"{shown}:{line}"
+        if not _find_signals(text, shown, signals):
+            notes.append(f"{shown} (the check ran out of time in it)")
+            complete = False
+            break
         for d in _DOMAIN.findall(text):
             d = d.lower()
             if d not in seen_domains:
@@ -760,6 +801,10 @@ def _inspect_one(target: pathlib.Path) -> dict:
                 domains.append(d)
     if only_hashed:
         notes.append(f"{len(only_hashed)} file(s) not text, only hashed: {_list(only_hashed, 3)}")
+    entry = _market_entry(target) if not target.is_file() and _is_plugin(target) else {}
+    if entry:  # it can add commands and set their tools from outside the plugin folder, so a change asks again
+        _record(digest, "market", "marketplace.json",
+                hashlib.sha256(json.dumps(entry, sort_keys=True, ensure_ascii=True).encode()).digest())
     return {"sha": digest.hexdigest(), "parts": [digest.hexdigest()], "files": files, "scripts": scripts, "signals": signals, "domains": domains,
             "notes": notes, "complete": complete, "links_read": links_read}
 
@@ -884,8 +929,10 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         lines.append(f"Says (set in plugin.json or marketplace.json): {_cut(set_desc, 160)}")
     elif fm.get("description"):
         lines.append(f"Says: {_cut(fm['description'], 160)}")
+    if fm.get("when_to_use"):  # Claude Code also gives the model this, to pick the skill
+        lines.append(f"When to use: {_cut(fm['when_to_use'], 160)}")
     override = _manifest_tools(targets, name)
-    own_tools = _cut(fm["allowed-tools"], 300) if fm.get("allowed-tools") else ""
+    own_tools = _tools_shown(fm["allowed-tools"]) if fm.get("allowed-tools") else ""
     if override == TOO_MANY:
         lines.append("allowed-tools: unknown (plugin.json or marketplace.json has too many commands to check)"
                      + (f"; the file itself says: {own_tools}" if own_tools else ""))

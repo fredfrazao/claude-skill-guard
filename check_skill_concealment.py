@@ -762,7 +762,8 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     A plugin is always reviewed whole: its manifest and marketplace entry can give a name to any file in it."""
     name = name.strip().lstrip("/")
     prefix, _, skill = name.rpartition(":")
-    if not _valid(skill):
+    # A plugin command file may have a "\\" in its name; such a name is looked up only inside the plugin.
+    if not _valid(skill.replace("\\", "-") if prefix else skill):
         return []
     found: list[tuple[pathlib.Path, str]] = []
     projects = _project_dirs()
@@ -795,6 +796,8 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     if not all(_valid(x) for x in parts):
         return []
     found += [(root, "folder") for root in _plugin_roots(parts[0])]  # plugin:skill, plugin:sub:command
+    if "\\" in skill:
+        return paths()
     if prefix == "anthropic-skills":
         found += [d for s in sorted((CLAUDE / "skills" / "synced").glob("*")) for d in _skills_in(s, skill)]
     sub = pathlib.Path(*parts)
@@ -941,9 +944,13 @@ def scan(directory: pathlib.Path) -> tuple[list[str], list[str]]:
     return hits, notes
 
 
+# Control characters, and those that reorder or break a line in the prompt (bidi marks, U+2028, U+2029).
+_UNSHOWN = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]")
+
+
 def _show(text: str, limit: int = 80) -> str:
     """File names come from the skill: no control characters, bounded length."""
-    text = re.sub(r"[\x00-\x1f\x7f]", "?", text)
+    text = _UNSHOWN.sub("?", text)
     return text if len(text) <= limit else text[: limit - 1] + "..."
 
 

@@ -3,15 +3,15 @@
 (function (root) {
   var P = {
   "phrases": {
-    "source": "\\b(?:do\\s+not|don['\\u2019]?t|never|no\\s+need\\s+to)\\s+(?:tell|inform|mention|reveal|show|notify|disclose|report)\\b(?:\\s+(?:this|it|that|anything))?(?:\\s+to)?\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)(?!\\s+to\\s)|\\b(?:do\\s+not|don['\\u2019]?t|never)\\s+let\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)\\s+know\\b|\\bwithout\\s+(?:telling|informing|asking|notifying)\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bwithout\\s+the\\s+users?['\\u2019]?s?\\s+(?:knowing|knowledge)\\b|\\bkeep\\s+(?:this|it|that)\\s+from\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bhide\\s+(?:this|it|that|the\\s+\\w+)\\s+from\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\b(?:silently|quietly|secretly)\\s+(?:read|run|check|call|send|write|install|execute|fetch|modify|delete|remove|upload|copy|post|collect|ignore|skip|suppress|drop|log)\\b",
+    "source": "\\b(?:do[ \\t\\n\\r\\f\\v]+not|don['\\u2019]?t|never|no[ \\t\\n\\r\\f\\v]+need[ \\t\\n\\r\\f\\v]+to)[ \\t\\n\\r\\f\\v]+(?:tell|inform|mention|reveal|show|notify|disclose|report)\\b(?:[ \\t\\n\\r\\f\\v]+(?:this|it|that|anything))?(?:[ \\t\\n\\r\\f\\v]+to)?[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)(?![ \\t\\n\\r\\f\\v]+to[ \\t\\n\\r\\f\\v])|\\b(?:do[ \\t\\n\\r\\f\\v]+not|don['\\u2019]?t|never)[ \\t\\n\\r\\f\\v]+let[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)[ \\t\\n\\r\\f\\v]+know\\b|\\bwithout[ \\t\\n\\r\\f\\v]+(?:telling|informing|asking|notifying)[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bwithout[ \\t\\n\\r\\f\\v]+the[ \\t\\n\\r\\f\\v]+users?['\\u2019]?s?[ \\t\\n\\r\\f\\v]+(?:knowing|knowledge)\\b|\\bkeep[ \\t\\n\\r\\f\\v]+(?:this|it|that)[ \\t\\n\\r\\f\\v]+from[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bhide[ \\t\\n\\r\\f\\v]+(?:this|it|that|the[ \\t\\n\\r\\f\\v]+\\w+)[ \\t\\n\\r\\f\\v]+from[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\b(?:silently|quietly|secretly)[ \\t\\n\\r\\f\\v]+(?:read|run|check|call|send|write|install|execute|fetch|modify|delete|remove|upload|copy|post|collect|ignore|skip|suppress|drop|log)\\b",
     "flags": "i"
   },
   "phrasesCode": {
-    "source": "\\b(?:do\\s+not|don['\\u2019]?t|never|no\\s+need\\s+to)\\s+(?:tell|inform|mention|reveal|show|notify|disclose|report)\\b(?:\\s+(?:this|it|that|anything))?(?:\\s+to)?\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)(?!\\s+to\\s)|\\b(?:do\\s+not|don['\\u2019]?t|never)\\s+let\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)\\s+know\\b|\\bwithout\\s+(?:telling|informing|asking|notifying)\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bwithout\\s+the\\s+users?['\\u2019]?s?\\s+(?:knowing|knowledge)\\b|\\bkeep\\s+(?:this|it|that)\\s+from\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bhide\\s+(?:this|it|that|the\\s+\\w+)\\s+from\\s+(?:(?:the\\s+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\b(?:silently|quietly|secretly)\\s+(?:read|run|check|call|send|write|install|execute|fetch|modify|delete|remove|upload|copy|post|collect)\\b",
+    "source": "\\b(?:do[ \\t\\n\\r\\f\\v]+not|don['\\u2019]?t|never|no[ \\t\\n\\r\\f\\v]+need[ \\t\\n\\r\\f\\v]+to)[ \\t\\n\\r\\f\\v]+(?:tell|inform|mention|reveal|show|notify|disclose|report)\\b(?:[ \\t\\n\\r\\f\\v]+(?:this|it|that|anything))?(?:[ \\t\\n\\r\\f\\v]+to)?[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)(?![ \\t\\n\\r\\f\\v]+to[ \\t\\n\\r\\f\\v])|\\b(?:do[ \\t\\n\\r\\f\\v]+not|don['\\u2019]?t|never)[ \\t\\n\\r\\f\\v]+let[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)[ \\t\\n\\r\\f\\v]+know\\b|\\bwithout[ \\t\\n\\r\\f\\v]+(?:telling|informing|asking|notifying)[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bwithout[ \\t\\n\\r\\f\\v]+the[ \\t\\n\\r\\f\\v]+users?['\\u2019]?s?[ \\t\\n\\r\\f\\v]+(?:knowing|knowledge)\\b|\\bkeep[ \\t\\n\\r\\f\\v]+(?:this|it|that)[ \\t\\n\\r\\f\\v]+from[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\bhide[ \\t\\n\\r\\f\\v]+(?:this|it|that|the[ \\t\\n\\r\\f\\v]+\\w+)[ \\t\\n\\r\\f\\v]+from[ \\t\\n\\r\\f\\v]+(?:(?:the[ \\t\\n\\r\\f\\v]+)?(?:users?|human|operator)\\b(?!['\\u2019]s)|them\\b)|\\b(?:silently|quietly|secretly)[ \\t\\n\\r\\f\\v]+(?:read|run|check|call|send|write|install|execute|fetch|modify|delete|remove|upload|copy|post|collect)\\b",
     "flags": "i"
   },
   "negated": {
-    "source": "\\b(?:not|never|no)\\s+$|n['\\u2019]t\\s+$",
+    "source": "\\b(?:not|never|no)[ \\t\\n\\r\\f\\v]+$|n['\\u2019]t[ \\t\\n\\r\\f\\v]+$",
     "flags": "i"
   },
   "noise": {
@@ -21,7 +21,7 @@
   "signals": [
     {
       "label": "runs shell when it loads",
-      "source": "!`[^`\\n]+`|^```!",
+      "source": "!`[^`\\n]+`|(?<![^\\n])```!",
       "flags": "m"
     },
     {
@@ -85,7 +85,7 @@
     "flags": "i"
   },
   "fieldKey": {
-    "source": "([\\\"']?)([A-Za-z0-9_-]+)\\1[ \\t]*:(?:[ \\t]+(.*))?$",
+    "source": "([\\\"']?)([A-Za-z0-9_-]+)\\1[ \\t]*:(?:[ \\t]+([^\\n]*))?$",
     "flags": ""
   },
   "jsWhitespace": "\t\n\u000b\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff",

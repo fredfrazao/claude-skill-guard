@@ -7,7 +7,7 @@
 //   files:  [{ path: "scripts/install.sh", bytes: Uint8Array }]   every file of the skill (images and binaries
 //           too: they count in the SHA-256), paths relative to the skill folder, "/" separators
 //   result: { sha, files, scripts, signals: [[label, "file:line"]], domains, hits, notes, readNotes, complete,
-//             description, allowedTools }
+//             description, allowedTools, whenToUse }
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
     module.exports = factory(require("./skill-guard-patterns.js"), require("crypto").webcrypto);
@@ -89,7 +89,7 @@
 
   function show(text, limit) {  // _show(): no control characters, bounded length
     limit = limit || 80;
-    var chars = Array.from(text.replace(/[\x00-\x1f\x7f]/g, "?"));  // code points, as Python counts
+    var chars = Array.from(text.replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "?"));  // code points, as Python counts
     return chars.length <= limit ? chars.join("") : chars.slice(0, limit - 1).join("") + "...";
   }
 
@@ -285,7 +285,7 @@
     if (!md) return {};
     var fields = fmFields(decodeKept(md.bytes.subarray(0, 65536)));
     var out = {};
-    ["description", "allowed-tools"].forEach(function (key) {
+    ["description", "allowed-tools", "when_to_use"].forEach(function (key) {
       var value = fields === null ? UNREAD : (key in fields ? fields[key] : "");
       if (Array.isArray(value)) {
         var items = value.filter(Boolean);
@@ -296,6 +296,11 @@
     });
     return out;
   }
+
+  // Python counts characters where JavaScript counts UTF-16 units, so an emoji would take two places in a
+  // bounded gap such as {0,300}. Each one is read as U+FFFF, which no pattern names and which, like an emoji,
+  // is not a letter, a space or a line break. Only file:line and ASCII text come out of these searches.
+  function codePoints(text) { return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "\uFFFF"); }
 
   function concealment(files) {  // scan()
     var hits = [], notes = [], count = 0, total = 0;
@@ -310,7 +315,7 @@
       var raw = f.bytes.subarray(0, P.maxFileBytes);
       total += raw.length;
       if (f.bytes.length > P.maxFileBytes) notes.push(show(f.path) + " (only its first 1 MB)");
-      var text = decode(raw).replace(NOISE, "");
+      var text = codePoints(decode(raw).replace(NOISE, ""));
       var flat = text.replace(WS, " ");
       var pattern = CODE.has(suffix(f.path)) ? PHRASES_CODE : PHRASES;
       pattern.lastIndex = 0;
@@ -375,7 +380,7 @@
         notes.push(shown + " (only its first 1 MB checked)");
         complete = false;
       }
-      var text = decode(raw);
+      var text = codePoints(decode(raw));
       if (f.path === "SKILL.md") text = blankName(text);
       SIGNALS.forEach(function (s) {
         if (seen.has(s.label)) return;
@@ -409,7 +414,7 @@
     return {
       sha: info.sha, files: info.files, scripts: info.scripts, signals: info.signals, domains: info.domains,
       hits: found.hits, notes: found.notes, readNotes: info.notes, complete: info.complete,
-      description: fm.description || null, allowedTools: fm["allowed-tools"] || null,
+      description: fm.description || null, allowedTools: fm["allowed-tools"] || null, whenToUse: fm.when_to_use || null,
     };
   }
 
