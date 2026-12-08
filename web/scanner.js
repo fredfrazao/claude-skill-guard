@@ -25,7 +25,8 @@
   var NOISE = rx(P.noise, "g");
   var SIGNALS = P.signals.map(function (s) { return { label: s.label, re: rx(s) }; });
   var DOMAIN = rx(P.domain, "g");
-  var FRONTMATTER = rx(P.frontmatter, "y");  // Python re.match: anchored at the start
+  var FIELD_KEY = new RegExp("^(?:" + P.fieldKey.source + ")", P.fieldKey.flags);  // Python re.match
+  var JS_WS = new Set(P.jsWhitespace);
   var NAME_LINE = rx(P.nameLine);
   var TEXT = new Set(P.textSuffixes), CODE = new Set(P.codeSuffixes), SCRIPT = new Set(P.scriptSuffixes);
   var SKIP = new Set(P.skipDirs);
@@ -111,28 +112,54 @@
     }
     return out;
   }
+  var UNREAD = "unknown (written in a way the guard does not read for sure: check the file)";
+  // fm_block() and fm_fields() in check_skill_concealment.py, line for line.
+  function fmBlock(head) {
+    if (head.slice(0, 3) !== "---") return null;
+    var j = 3;
+    while (j < head.length && JS_WS.has(head[j])) j++;
+    var start = head.lastIndexOf("\n", j - 1) + 1;
+    if (start <= 3) return null;
+    var end = head.indexOf("---", start);
+    return end < 0 ? false : head.slice(start, end);
+  }
+  // Python's str.strip(): its whitespace, which is not JavaScript's (no BOM, but \x1c-\x1f and \x85).
+  var PY_WS = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+  var PY_STRIP = new RegExp("^" + PY_WS + "+|" + PY_WS + "+$", "g");
+  function pyStrip(s) { return s.replace(PY_STRIP, ""); }
+  function fmFields(head) {
+    var body = fmBlock(head);
+    if (body === null) return {};
+    if (body === false) return null;
+    body = body.replace(/\r\n/g, "\n");
+    if (/[\r\x85\u2028\u2029]/.test(body) || /^[ ]*\t/m.test(body)) return null;
+    var lines = body.split("\n").filter(function (ln) { return pyStrip(ln) && pyStrip(ln)[0] !== "#"; });
+    if (lines.length && lines[0][0] === " ") return null;
+    var out = Object.create(null), i = 0;
+    while (i < lines.length) {
+      var k = FIELD_KEY.exec(lines[i]);
+      if (!k || k[0].length !== lines[i].length || k[2] in out) return null;
+      var value = pyStrip(k[3] || ""), more = [];
+      i++;
+      while (i < lines.length && lines[i][0] === " ") { more.push(pyStrip(lines[i])); i++; }
+      if (more.length) {
+        value = !value && more.every(function (m) { return m.indexOf("- ") === 0; })
+          ? more.map(function (m) { return pyStrip(m.slice(2)); }) : undefined;
+      }
+      out[k[2]] = value;
+    }
+    return out;
+  }
   function frontmatter(files) {
     var md = files.find(function (f) { return f.path === "SKILL.md"; });
     if (!md) return {};
-    var head = decode(md.bytes.subarray(0, 65536));
-    FRONTMATTER.lastIndex = 0;
-    var m = FRONTMATTER.exec(head);
-    if (!m) return {};
+    var fields = fmFields(decode(md.bytes.subarray(0, 65536)));
     var out = {};
     ["description", "allowed-tools"].forEach(function (key) {
-      var k = new RegExp("^" + key + ":[ \\t]*(.*)$", "m").exec(m[1]);
-      if (!k) return;
-      var value = k[1].trim();
-      if (!value) {  // a YAML list on the next lines: "  - Read"
-        var items = [], rest = m[1].slice(k.index + k[0].length).split("\n").slice(1, 51);
-        for (var i = 0; i < rest.length; i++) {
-          var s = rest[i].trim();
-          if (s.indexOf("- ") !== 0) break;
-          items.push(s.slice(2).trim().replace(/^['"]+|['"]+$/g, ""));
-        }
-        value = items.join(", ");
-      }
-      if (value) out[key] = value.replace(/^['"]+|['"]+$/g, "");
+      var value = fields === null ? UNREAD : (key in fields ? fields[key] : "");
+      if (Array.isArray(value)) value = value.slice(0, 50).map(function (v) { return v.replace(/^['"]+|['"]+$/g, ""); }).join(", ");
+      if (value === undefined) value = UNREAD;
+      if (value) out[key] = value === UNREAD ? value : value.replace(/^['"]+|['"]+$/g, "");
     });
     return out;
   }

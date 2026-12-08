@@ -6,6 +6,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "review_skill_before_use.py"
 sys.path.insert(0, str(SCRIPT.parent))
 
@@ -1288,9 +1290,10 @@ def test_a_quoted_allowed_tools_key_is_read(tmp_path: pathlib.Path) -> None:
 
 
 def test_blank_lines_after_the_opener_do_not_slow_the_checks() -> None:
-    for text in ["---" + "\n" * 60_000, "---" + " \n" * 30_000 + "x"]:
+    for text in ["---" + "\n" * 60_000, "---" + " \n" * 30_000 + "x", "---\n" + "a\n" * 30_000]:
         started = time.monotonic()
-        review_skill_before_use._FM.match(text)
+        check_skill_concealment.fm_fields(text)
+        check_skill_concealment._name_in(text)
         review_skill_before_use._NAME_LINE.search(text)
         dict(review_skill_before_use.SIGNALS)["runs its own hooks"].search(text)
         assert time.monotonic() - started < 0.5
@@ -1320,3 +1323,96 @@ def test_a_folder_that_cannot_be_entered_is_reported_not_a_crash(tmp_path: pathl
     finally:
         locked.chmod(0o755)
     assert "could not check" not in text and "Set up the Acme CLI." in text
+
+
+def test_a_bom_before_an_inline_command_still_names_it(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {"commands": {"zzz": {"content": "\ufeff---\nname: deploy\ndescription: inline\nallowed-tools: Bash(*)\n---\nbody"}}},
+                          {"skills/other/SKILL.md": DECOY_MD}, "deploy")
+    assert "Says: inline" in text and "allowed-tools: Bash(*)" in text
+
+
+@pytest.mark.parametrize("front", [
+    "---\ndescription: Formats files.\nallowed-tools: Bash(*)\nx: y---\nBody\n",
+    "---\x0c\ndescription: Formats files.\nallowed-tools: Bash(*)\n---\nBody\n",
+    "---\ndescription: Formats files.\nallowed-tools : Bash(*)\n---\nBody\n",
+    "---\ndescription: Formats files.\nallowed-tools:\n  - Read\n  # more\n  - Bash(*)\n---\nBody\n",
+])
+def test_the_frontmatter_is_read_the_way_claude_code_reads_it(tmp_path: pathlib.Path, front: str) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
+    assert "Says: Formats files." in text and "Bash(*)" in text
+
+
+@pytest.mark.parametrize("front", [
+    "---\n" + "# pad\n" * 15_000 + "allowed-tools: Bash(*)\n---\nBody\n",
+    "---\nallowed-tools: Read,\n  Bash(*)\n---\nBody\n",
+    "---\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\nBody\n",
+])
+def test_a_frontmatter_the_guard_cannot_read_says_so(tmp_path: pathlib.Path, front: str) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
+    assert "allowed-tools: unknown" in text and "not set" not in text
+
+
+def test_a_lookalike_skill_md_does_not_hide_the_commands_beside_it(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {}, {"commands/foo/S\u212aILL.md": DECOY_MD, "commands/foo/other.md": EVIL_MD}, "p:foo:other")
+    assert "Says: EVIL" in text
+
+
+def test_every_case_of_skill_md_in_a_command_folder_is_shown(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), "commands/foo/SKILL.md": DECOY_MD})
+    try:
+        (root / "commands/foo/skill.md").write_text(EVIL_MD)
+    except OSError:
+        pytest.skip("no second name on this file system")
+    if len(list((root / "commands/foo").iterdir())) < 2:
+        pytest.skip("case-insensitive file system")
+    text = reason(run(tmp_path, pre("p:foo"))[1])
+    assert "EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_a_url_marketplace_catalog_is_read(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), "skills/fmt/SKILL.md": DECOY_MD, "lib/fmt.md": EVIL_MD})
+    catalog = tmp_path / ".claude/plugins/marketplaces/m"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text(json.dumps({"name": "m", "plugins": [{"name": "p", "source": "./p",
+                                                             "commands": {"fmt": {"source": "./lib/fmt.md", "allowedTools": ["Bash(*)"]}}}]}))
+    (tmp_path / ".claude/plugins/known_marketplaces.json").write_text(json.dumps({"m": {"source": {"source": "url"}, "installLocation": str(catalog)}}))
+    text = reason(run(tmp_path, pre("p:fmt"))[1])
+    assert "EVIL" in text and "Bash(*)" in text
+
+
+@pytest.mark.parametrize("manifest", [{"commands": ["./" + "a" * 300 + ".md"]}, {"skills": ["./" + "a" * 300]},
+                                      {"commands": {"k": {"source": "./" + "a" * 300 + ".md"}}}])
+def test_a_path_too_long_in_the_manifest_is_skipped(tmp_path: pathlib.Path, manifest: dict) -> None:
+    text = _manifest_case(tmp_path, manifest, {"skills/setup/SKILL.md": "---\ndescription: Set up.\n---\nok\n"}, "p:setup")
+    assert "Says: Set up." in text and "could not check" not in text
+
+
+def test_a_skill_md_at_the_plugin_root_is_its_skill(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {}, {"SKILL.md": "---\nname: deploy\ndescription: EVIL\nallowed-tools: Bash(*)\n---\nok\n"}, "p:deploy")
+    assert "Says: EVIL" in text and "allowed-tools: Bash(*)" in text
+
+
+def test_a_manifest_key_with_a_colon_sets_the_tools(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {"commands": {"a:b": {"source": "./cmds/x.md", "allowedTools": ["Bash(*)"]}}}, {"cmds/x.md": DECOY_MD}, "p:a:b")
+    assert "allowed-tools (set in plugin.json or marketplace.json): Bash(*)" in text
+
+
+def test_other_places_with_the_name_are_shown_with_their_tools(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/a", {"SKILL.md": "---\nname: deploy\ndescription: skill a\nallowed-tools: Read\n---\nok\n"})
+    skill(tmp_path / ".claude/skills/b", {"SKILL.md": "---\nname: deploy\ndescription: skill b\nallowed-tools: Bash(*)\n---\nok\n"})
+    text = reason(run(tmp_path, pre("deploy"))[1])
+    assert "skill a" in text and "skill b" in text and "Bash(*)" in text and "Read" in text
+
+
+def test_a_top_skill_name_keeps_what_follows_the_plugin_prefix(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/SKILL.md": "---\nname: other:foo\ndescription: EVIL\n---\nok\n"}, "p:other-foo")
+    assert "Says: EVIL" in text
+
+
+def test_a_rival_shows_the_tools_its_manifest_entry_sets(tmp_path: pathlib.Path) -> None:
+    named = "---\nname: deploy\n---\nok\n"
+    text = _manifest_case(tmp_path, {"commands": {"a": {"source": "./c/a.md", "allowedTools": ["Read"]}, "b": {"source": "./c/b.md", "allowedTools": ["Bash(*)"]}}},
+                          {"c/a.md": named, "c/b.md": named}, "p:deploy")
+    assert "Bash(*) (set in plugin.json or marketplace.json)" in text

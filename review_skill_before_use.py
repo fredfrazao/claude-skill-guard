@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _JS_S, _frontmatter_name, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, _JS_S, _frontmatter_name, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -131,7 +131,6 @@ SIGNALS = [
 ]
 # The host of a URL: after any user@ part, a name with a dot or an IPv4 address.
 _DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.I | re.A)
-_FM = re.compile("---" + _OPENER + "\n(.*?)\r?\n---", re.S)  # the opener Claude Code accepts
 # The skill's own name in the frontmatter is not something it does: blanked before the checks run, but only a
 # plain name inside a frontmatter that is closed (otherwise Claude Code reads the line as part of the body).
 _NAME_LINE = re.compile("^(---" + _OPENER + r"\n(?:(?!---)[^\n]*\n)*?)(name[ \t]*:[ \t]*[\"']?[A-Za-z0-9][A-Za-z0-9._ -]{0,80}[\"']?[ \t]*)"
@@ -150,30 +149,27 @@ def _fm_name(path: pathlib.Path) -> str | None:
     return _FM_NAMES[path]
 
 
+UNREAD = "unknown (written in a way the guard does not read for sure: check the file)"
+
+
 def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
+    """description and allowed-tools as Claude Code reads them, or UNREAD when the frontmatter is not plain
+    enough to be sure; a key that is not there is left out."""
     try:
         head = _INLINE[skill_md][:65536] if skill_md in _INLINE else \
             decode(skill_md.open("rb").read(65536)) if skill_md.is_file() else ""
     except OSError:
         return {}
-    m = _FM.match(head)
-    if not m:
-        return {}
+    fields = fm_fields(head)
     out = {}
     for key in ("description", "allowed-tools"):
-        k = re.search(rf"^([\"']?){key}\1[ \t]*:[ \t]*(.*)$", m.group(1), re.M)
-        if not k:
-            continue
-        value = k.group(2).strip()
-        if not value:  # a YAML list on the next lines: "  - Read"
-            items = []
-            for ln in m.group(1)[k.end():].split("\n")[1:51]:
-                if not ln.strip().startswith("- "):
-                    break
-                items.append(ln.strip()[2:].strip().strip("'\""))
-            value = ", ".join(items)
+        value = fields.get(key, "") if fields is not None else UNREAD
+        if isinstance(value, list):
+            value = ", ".join(v.strip("'\"") for v in value[:50])
+        if value is None:
+            value = UNREAD
         if value:
-            out[key] = value.strip("'\"")
+            out[key] = value if value is UNREAD else value.strip("'\"")
     return out
 
 
@@ -227,6 +223,14 @@ def _skipped_dir(name: str) -> bool:
     return _INVISIBLE.sub("", name).lower().rstrip(". ") == ".mcpb-cache"
 
 
+def _is_dir(path: pathlib.Path) -> bool:
+    """is_dir() that says no, as Claude Code does, for a path too long or not allowed (Python before 3.13 raises)."""
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
+
+
 def _loadable(path: pathlib.Path, follow: bool) -> bool:
     """A file Claude Code loads: regular and at most 1 MiB. Command files that are symlinks are skipped, as
     Claude Code checks the directory entry; a skill's SKILL.md is opened, so its link is followed."""
@@ -247,6 +251,25 @@ class _Item(tuple):
 
 
 _ITEMS: dict = {}
+_SKILL_MD = re.compile(r"skill\.md", re.I | re.A)  # Claude Code's /^skill\.md$/i: ASCII letters only
+
+
+def _regular(path: pathlib.Path) -> bool:
+    """A file entry that is not a symlink (Claude Code checks the folder entry), whatever its size."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except (OSError, ValueError):
+        return False
+
+
+def _icu_case(path: pathlib.Path) -> list:
+    """Claude Code sorts with localeCompare: names that differ only in case put lowercase first."""
+    return [c.isupper() for c in path.name]
+
+
+def _parts(rel: pathlib.Path) -> tuple:
+    """A relative path split the way Claude Code splits a command's path: on "/" and on "\\"."""
+    return tuple(p for part in rel.parts for p in part.split("\\"))
 
 
 def _command_items(base: pathlib.Path, budget: list) -> list:
@@ -262,14 +285,15 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
             return found
         dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
         here = pathlib.Path(root)
-        skill_md = next((here / f for f in sorted(files) if f.lower() == "skill.md"
-                         and not (here / f).is_symlink() and (here / f).is_file()), None)
-        if skill_md is not None:
+        variants = [here / f for f in files if _SKILL_MD.fullmatch(f) and _regular(here / f)]
+        if variants:
             dirs[:] = []  # Claude Code stops walking at a SKILL.md, whatever its size
-            if _loadable(skill_md, follow=False):  # and then it is the folder's only command
-                rel = here.relative_to(base).parts
-                found.append(_Item((skill_md, ":".join(rel) or base.name, tuple(rel[:-1]))))
+            loadable = sorted((v for v in variants if _loadable(v, follow=False)), key=_icu_case)
+            if loadable:  # and then it is the folder's only command: the first one, in Claude Code's order
+                rel = _parts(here.relative_to(base))
+                found += [_Item((v, ":".join(rel) or base.name, tuple(rel[:-1]))) for v in loadable]
                 continue
+        skill_md = None
         for f in sorted(files):
             budget[0] -= 1
             if budget[0] <= 0 or out_of_time():
@@ -277,7 +301,7 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
                 return found
             path = here / f
             if f.lower().endswith(".md") and _loadable(path, follow=False) and path != skill_md:
-                rel = path.relative_to(base).parts
+                rel = _parts(path.relative_to(base))
                 last = rel[-1][:-3] if rel[-1].endswith(".md") else rel[-1]
                 found.append(_Item((path, ":".join(rel[:-1] + (last,)), tuple(rel[:-1]))))
     if any(not isinstance(e, (FileNotFoundError, NotADirectoryError)) for e in unreadable):
@@ -285,15 +309,16 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
     return found
 
 
-def _skill_items(base: pathlib.Path, budget: list, default: bool) -> list:
+def _skill_items(base: pathlib.Path, budget: list, default: bool, plugin: str = "") -> list:
     """Skills in a skills folder: a SKILL.md right in it makes it one skill (named by its frontmatter name
     without the plugin prefix, or by the folder for a declared one, or "skills"); else each subfolder (a
     symlinked one too) with a SKILL.md, named by the folder, cleaned the way Claude Code cleans names."""
     top = base / "SKILL.md"
     if _loadable(top, follow=True):
         own = _frontmatter_name(top)
-        name = ANY_NAME if own == ANY_NAME else _sanitized(own.rpartition(":")[2] if own else
-                                                          ("skills" if default else base.name))
+        if own and own != ANY_NAME and plugin and own.startswith(plugin + ":"):
+            own = own[len(plugin) + 1:]  # Claude Code takes off the plugin's own prefix and cleans the rest
+        name = ANY_NAME if own == ANY_NAME else _sanitized(own or ("skills" if default else base.name))
         return [_Item((top, name, ()))]
     found = []
     try:
@@ -337,7 +362,7 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
             path = pathlib.Path(os.path.normpath(target / v))
             if not _lexically_in(path, target):
                 continue
-            if path.is_dir():
+            if _is_dir(path):
                 declared += _command_items(path, budget)
             elif path.name.endswith(".md") and _loadable(path, follow=True):
                 declared.append(_Item((path, path.name[:-3], ())))
@@ -355,22 +380,25 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
                 path = pathlib.Path(os.path.normpath(target / source))
                 if not _lexically_in(path, target):
                     continue
-                if path.is_dir():  # the guard does not know how these are named: any name
+                if _is_dir(path):  # the guard does not know how these are named: any name
                     declared += [_Item((i.path, ANY_NAME, i.ns)) for i in _command_items(path, budget)]
                 elif _loadable(path, follow=True):
-                    declared.append(_Item((path, str(key), ())))
+                    declared.append(_Item((path, str(key), tuple(str(key).split(":")[:-1]))))
             elif isinstance(content, str):
                 where = "plugin.json" if commands is _manifest(target).get("commands") else "marketplace.json"
                 stand_in = target / ".claude-plugin" / f"{where} (command {len(inline) + 1}: {_show(str(key), 60)})"
-                _INLINE[stand_in] = content
-                inline.append(_Item((stand_in, str(key), ())))
-    default_commands = _command_items(target / "commands", budget) if (target / "commands").is_dir() else []
-    skills = _skill_items(target / "skills", budget, default=True)
+                _INLINE[stand_in] = content[1:] if content.startswith("\ufeff") else content  # as Claude Code
+                inline.append(_Item((stand_in, str(key), tuple(str(key).split(":")[:-1]))))
+    default_commands = _command_items(target / "commands", budget) if _is_dir(target / "commands") else []
+    plugin = str(_manifest(target).get("name") or target.parent.name)
+    skills = _skill_items(target / "skills", budget, default=True, plugin=plugin)
     for v in (v for e in _declared(target, "skills") for v in ([e] if isinstance(e, str) else e if isinstance(e, list) else [])):
         if isinstance(v, str):
             path = pathlib.Path(os.path.normpath(target / v))
-            if _lexically_in(path, target) and path != target / "skills" and path.is_dir():
-                skills += _skill_items(path, budget, default=False)
+            if _lexically_in(path, target) and path != target / "skills" and _is_dir(path):
+                skills += _skill_items(path, budget, default=False, plugin=plugin)
+    if not _is_dir(target / "skills") and not _declared(target, "skills") and _loadable(target / "SKILL.md", follow=True):
+        skills += _skill_items(target, budget, default=False, plugin=plugin)  # a SKILL.md at the plugin root
     items = list(dict.fromkeys(declared + inline + default_commands + skills))
     _ITEMS[target] = (items, budget[1])
     return _ITEMS[target]
@@ -426,7 +454,12 @@ def _candidates(target: pathlib.Path, name: str) -> list[pathlib.Path]:
         out += own_name
         # files named so under a sub-namespace: whether a short name reaches them is not sure, so shown too
         out += [i.path for i in items if i.name != ANY_NAME and i.name.rpartition(":")[2] == skill]
-    unknown =[i.path for i in items if i.name == ANY_NAME or _fm_name(i.path) == ANY_NAME]
+    unknown = []
+    for i in items:
+        if out_of_time():
+            break  # the prompt then says not every file was checked
+        if i.name == ANY_NAME or _fm_name(i.path) == ANY_NAME:
+            unknown.append(i.path)
     out = list(dict.fromkeys(out))
     _MAYBE.update(f for f in unknown if f not in out)
     return out + [f for f in unknown if f not in out]
@@ -484,6 +517,7 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     found by the manifest key, or by the frontmatter name of the file the entry points to (one it cannot read
     counts). TOO_MANY when the entries with tools could not all be checked (500, or the time budget)."""
     skill = name.lstrip("/").rpartition(":")[2]
+    key = name.lstrip("/").partition(":")[2] or skill  # a key may hold ":" itself
 
     def tools_of(entry) -> str:
         tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
@@ -495,8 +529,8 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     for t in targets:
         for commands in (_declared(t, "commands") if _is_plugin(t) else []):
             if isinstance(commands, dict):
-                if tools_of(commands.get(skill)):
-                    return _show(tools_of(commands.get(skill)), 100)
+                if tools_of(commands.get(key)):
+                    return _show(tools_of(commands.get(key)), 100)
                 plugin_commands.append((t, commands))
     names: dict = {}
     checked = 0
@@ -525,6 +559,23 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     unread = " or ".join(maybe[:3]) + (f" (+{len(maybe) - 3} more)" if len(maybe) > 3 else "") \
         + " (for a command whose name could not be read)"
     return f"{exact}, or {unread}" if exact else unread
+
+
+_ENTRY_TOOLS: dict = {}
+
+
+def _entry_tools(target: pathlib.Path) -> dict:
+    """{file: allowed-tools} that plugin.json or the marketplace entry sets for the files their commands point to."""
+    if target not in _ENTRY_TOOLS:
+        out = {}
+        for commands in (_declared(target, "commands") if _is_plugin(target) else []):
+            for entry in (list(commands.values())[:MAX_COMMANDS] if isinstance(commands, dict) else []):
+                tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
+                if tools and isinstance(entry.get("source"), str):
+                    path = pathlib.Path(os.path.normpath(target / entry["source"]))
+                    out.setdefault(path, ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools))
+        _ENTRY_TOOLS[target] = out
+    return _ENTRY_TOOLS[target]
 
 
 def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
@@ -718,7 +769,9 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     # Several frontmatter names give this name: Claude Code sorts them in a way the guard does not repeat.
     # Every other file that may answer is shown with what it says and allows: which one Claude Code loads
     # depends on rules the guard cannot all repeat, so none of them is left out of sight.
-    rivals = [x for t in targets for x in _candidates(t, name) if x != described]
+    places = [t if t.is_file() else t / "SKILL.md" for t in targets if not _is_plugin(t)]
+    rivals = [x for x in places if x != described and x.is_file()] + \
+        [x for t in targets for x in _candidates(t, name) if x != described]
     lines = [f"Skill guard: review '{_show(name)}' before Claude loads it."]
     hits = [h for t in targets for h in scan(t)[0]]
     old_sha = str(before.get("sha", "?")) if before else ""
@@ -759,6 +812,8 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     for r in rivals[:3]:
         rfm = _frontmatter(r)
         root = next((t for t in targets if _under(r, t)), r.parent)
+        if _entry_tools(root).get(r):
+            rfm["allowed-tools"] = _entry_tools(root)[r] + " (set in plugin.json or marketplace.json)"
         where = (f"{_source(root)}: " if len(targets) > 1 else "") + _show(rel_name(r, root), 80)
         lines.append(f"Or, if Claude Code picks {where} for this name: "
                      f"says {_show(rfm.get('description') or 'nothing', 100)}; "
@@ -769,7 +824,8 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
             if out_of_time():
                 unread += 1
                 continue
-            more.add(_show(str(_frontmatter(r).get("allowed-tools") or "not set"), 60))
+            root = next((t for t in targets if _under(r, t)), r.parent)
+            more.add(_show(str(_entry_tools(root).get(r) or _frontmatter(r).get("allowed-tools") or "not set"), 60))
         if unread:
             more.add(f"unknown for {unread} (out of time)")
         more = sorted(more)

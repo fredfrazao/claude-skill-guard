@@ -107,7 +107,55 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
 ANY_NAME = "\0any"  # a name the guard cannot read for sure: it may be any name
 # Claude Code's own frontmatter match: "---", any whitespace up to a line break, then up to the first "---".
 _JS_S = "[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"  # JavaScript's \s
-_FM_BLOCK = re.compile("---" + _JS_S + "*\n([\\s\\S]*?)---")
+_JS_WS = frozenset(_JS_S[1:-1].replace("\u2000-\u200a", "".join(map(chr, range(0x2000, 0x200b)))))
+NO_FM, OPEN_FM = None, "\0open"
+
+
+def fm_block(head: str):
+    """The frontmatter the way Claude Code finds it (/^---\\s*\\n([\\s\\S]*?)---/), without backtracking: the
+    text between the line break that ends the run of whitespace after "---" and the next "---". NO_FM when
+    there is none; OPEN_FM when it opens but does not close in the text read."""
+    if not head.startswith("---"):
+        return NO_FM
+    j = 3
+    while j < len(head) and head[j] in _JS_WS:
+        j += 1
+    start = head.rfind("\n", 3, j) + 1
+    if not start:
+        return NO_FM
+    end = head.find("---", start)
+    return OPEN_FM if end < 0 else head[start:end]
+
+
+def fm_fields(head: str):
+    """The top-level keys of a frontmatter, read the plain way _name_in() reads it: a value, a list of "- item"
+    lines, or None when the value goes on over lines in another form. None for the whole when it is not
+    plain enough to be sure (a key read another way, a key twice, odd line breaks); {} with no frontmatter."""
+    body = fm_block(head)
+    if body is NO_FM:
+        return {}
+    if body is OPEN_FM:
+        return None
+    body = body.replace("\r\n", "\n")
+    if re.search("[\r\x85\u2028\u2029]", body) or re.search(r"^[ ]*\t", body, re.M):
+        return None
+    lines = [ln for ln in body.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
+    if lines and lines[0][:1] == " ":
+        return None
+    out, i = {}, 0
+    while i < len(lines):
+        k = _FIELD_KEY.match(lines[i])
+        if not k or k.group(2) in out:
+            return None
+        value, more = (k.group(3) or "").strip(), []
+        i += 1
+        while i < len(lines) and lines[i][:1] == " ":
+            more.append(lines[i].strip())
+            i += 1
+        if more:
+            value = [m[2:].strip() for m in more] if not value and all(m.startswith("- ") for m in more) else None
+        out[k.group(2)] = value
+    return out
 # Claude Code parses again, with such values quoted, when the YAML does not parse: the name would change.
 _RETRY_CHARS = re.compile(r"[{}\[\]*&#!|>%@`]|: ")
 # Plain values YAML turns into another type; Claude Code then uses String() of it (1e3 -> "1000").
@@ -116,6 +164,7 @@ _TYPED = re.compile(r"[-+]?(?:\d[\d_]*(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|\.\d[\d_]*(
                     r"|\d{4}-\d\d?-\d\d?(?:[Tt \t].*)?|true|false|yes|no|on|off|y|n", re.I)
 _PLAIN_KEY = re.compile(r"([A-Za-z0-9_-]+)[ \t]*:(?:[ \t]+(.*))?$")
 _NULLS = ("", "~", "null", "Null", "NULL")
+_FIELD_KEY = re.compile(r"([\"']?)([A-Za-z0-9_-]+)\1[ \t]*:(?:[ \t]+(.*))?$")  # a plain key, or one simply quoted
 
 
 def _frontmatter_name(skill_md: pathlib.Path) -> str | None:
@@ -140,11 +189,12 @@ def _name_in(head: str) -> str | None:
     """_frontmatter_name() for text already read: a file's first 64 KB, or a command written inside a manifest."""
     if not head.startswith("---"):
         return None
-    m = _FM_BLOCK.match(head)
-    if not m:
-        # Claude Code reads the whole file; the guard reads 64 KB. "---x" with no closing is no frontmatter.
-        return ANY_NAME if re.match("---" + _JS_S + "*\n", head) else None
-    body = m.group(1).replace("\r\n", "\n")
+    block = fm_block(head)
+    if block is NO_FM:
+        return None
+    if block is OPEN_FM:
+        return ANY_NAME  # Claude Code reads the whole file; the guard reads 64 KB
+    body = block.replace("\r\n", "\n")
     if re.search("[\r\x85\u2028\u2029]", body) or re.search(r"^[ ]*\t", body, re.M):
         return ANY_NAME
     lines = [ln for ln in body.split("\n") if ln.strip() and not ln.lstrip().startswith("#")]
@@ -188,21 +238,21 @@ def _is_fallback(skill_md: pathlib.Path) -> bool:
     yes and on in any case; anything but a plain false is counted here, so the plugin is reviewed too."""
     try:
         with skill_md.open("rb") as fh:
-            m = _FM_BLOCK.match(decode(fh.read(65536)))
+            block = fm_block(decode(fh.read(65536)))
     except OSError:
         return False
-    if not m:
-        return False
+    if block is NO_FM or block is OPEN_FM:
+        return block is OPEN_FM
     if _frontmatter_name(skill_md) == ANY_NAME:
         return True  # written in a way a line-by-line read cannot follow: it may set fallback
-    keys = re.findall(r"^[\"']?fallback[\"']?[ \t]*:", m.group(1), re.M)
+    keys = re.findall(r"^[\"']?fallback[\"']?[ \t]*:", block, re.M)
     if len(keys) > 1:
         return True
-    k = re.search(r"^[\"']?fallback[\"']?[ \t]*:(.*)$", m.group(1), re.M)
+    k = re.search(r"^[\"']?fallback[\"']?[ \t]*:(.*)$", block, re.M)
     if not k:
         return False
     value = k.group(1).strip().strip("'\"").strip().lower()
-    return value not in ("false", "0", "no", "off", "null", "~") or "\n " in m.group(1)[k.end():k.end() + 2]
+    return value not in ("false", "0", "no", "off", "null", "~") or "\n " in block[k.end():k.end() + 2]
 
 
 def _valid(part: str) -> bool:
@@ -294,17 +344,25 @@ def _market_entry(target: pathlib.Path) -> dict:
             market, plugin = target.resolve().relative_to((CLAUDE / "plugins" / "cache").resolve()).parts[:2]
         except (OSError, ValueError, RuntimeError):
             return _ENTRIES[target]
-        places = [CLAUDE / "plugins" / "marketplaces" / market]
+        default = CLAUDE / "plugins" / "marketplaces" / market
+        catalogs = [default / ".claude-plugin" / "marketplace.json"]
         try:
             known = json.loads((CLAUDE / "plugins" / "known_marketplaces.json").read_text(encoding="utf-8"))
-            where = known.get(market, {}).get("installLocation") if isinstance(known, dict) else None
-            if isinstance(where, str) and where:
-                places.insert(0, pathlib.Path(where))
-        except (OSError, ValueError, RecursionError, AttributeError):
+            info = known.get(market) if isinstance(known, dict) else None
+            where = info.get("installLocation") if isinstance(info, dict) else None
+            source = info.get("source") if isinstance(info, dict) else None
+            path = source.get("path") if isinstance(source, dict) else None
+            places = ([pathlib.Path(where)] if isinstance(where, str) and where else []) + [default]
+            # a url marketplace is the catalog file itself; a git one may name its own path
+            catalogs[:0] = [c for place in places for c in [place] + ([place / path] if isinstance(path, str) and path
+                                                                      else []) + [place / ".claude-plugin" / "marketplace.json"]]
+        except (OSError, ValueError, RecursionError, TypeError):
             pass
-        for place in places:
+        for catalog in dict.fromkeys(catalogs):
             try:
-                with (place / ".claude-plugin" / "marketplace.json").open("rb") as fh:
+                if not catalog.is_file():
+                    continue
+                with catalog.open("rb") as fh:
                     data = json.loads(fh.read(10_000_001).decode("utf-8", errors="replace").lstrip("\ufeff"))
             except (OSError, ValueError, RecursionError):
                 continue
@@ -414,8 +472,10 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
             stack += list(item.values())
         elif isinstance(item, list):
             stack += item
-        elif isinstance(item, str) and item.lstrip().startswith("---") and answers(_name_in(item.lstrip())):
-            return True
+        elif isinstance(item, str):
+            text = item[1:] if item.startswith("\ufeff") else item  # Claude Code drops one BOM first
+            if text.lstrip().startswith("---") and answers(_name_in(text.lstrip())):
+                return True
     seen_dirs, seen = set(), 0
     for current, dirs, files in os.walk(root, followlinks=True):
         try:
