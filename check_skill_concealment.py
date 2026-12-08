@@ -143,7 +143,8 @@ def _value_over_lines(value: str, more: list):
     for anything else. Shown joined by spaces: the prompt is one line per field."""
     items = [m for m in more if not m.startswith("#")]  # comments between list items
     if not value and items and all(m.startswith("- ") for m in items):
-        return [m[2:].strip() for m in items] if all(_sure(m[2:].strip()) for m in items) else None
+        values = [_scalar(m[2:].strip()) for m in items]
+        return None if None in values else values
     if _BLOCK_SCALAR.fullmatch(value):
         return " ".join(more)  # a "#" line inside a block is part of it
     if any(m.startswith("#") for m in more):
@@ -153,20 +154,58 @@ def _value_over_lines(value: str, more: list):
         inner = flow[1:-1]
         if re.search(r"[\[\]{}]", inner):
             return None
-        return [x.strip().strip("'\"") for x in inner.split(",") if x.strip()]
-    if not _sure(value) or any(_FIELD_KEY.match(m) or m.startswith(("- ", "[", "{", "&", "*", "!", "|", ">")) for m in more):
+        values = [_scalar(x.strip()) for x in inner.split(",") if x.strip()]
+        return None if None in values else values
+    joined = " ".join(([value] if value else []) + more)
+    if joined[:1] in ("'", '"'):
+        return _scalar(joined)  # a quoted string over several lines: YAML joins them with spaces
+    if value[:1] in ("*", "&", "!") or any(_FIELD_KEY.match(m) or m.startswith(("- ", "[", "{", "&", "*", "!", "|", ">")) for m in more):
         return None
     return " ".join([value] + more).strip()
 
 
-def _sure(value: str) -> bool:
-    """A one-line value shown as written: not an alias, anchor or tag, nor a quoted string with escapes or one
-    left open, which YAML would read another way."""
+_ESCAPES = {"0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+            "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029"}
+_HEX = {"x": 2, "u": 4, "U": 8}
+
+
+def _scalar(value: str):
+    """A one-line value as YAML reads it: plain as written, a quoted string with its escapes undone. None for
+    an alias, anchor or tag, an escape YAML does not have, or a quote left open."""
     if value[:1] in ("*", "&", "!"):
-        return False
-    if value[:1] in ("'", '"'):
-        return len(value) > 1 and value.endswith(value[0]) and "\\" not in value
-    return True
+        return None
+    if value[:1] == "'":
+        inner = value[1:-1]
+        if len(value) < 2 or value[-1] != "'" or "'" in inner.replace("''", ""):
+            return None
+        return inner.replace("''", "'")
+    if value[:1] != '"':
+        return value
+    out, i = [], 1
+    while i < len(value):
+        ch = value[i]
+        if ch == '"':
+            return "".join(out) if i == len(value) - 1 else None
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        nxt = value[i + 1:i + 2]
+        if nxt in _ESCAPES:
+            out.append(_ESCAPES[nxt])
+            i += 2
+        elif nxt in _HEX:
+            digits = value[i + 2:i + 2 + _HEX[nxt]]
+            if len(digits) != _HEX[nxt] or not re.fullmatch(r"[0-9A-Fa-f]+", digits):
+                return None
+            code = int(digits, 16)
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                return None
+            out.append(chr(code))
+            i += 2 + _HEX[nxt]
+        else:
+            return None
+    return None  # never closed
 
 
 def fm_fields(head: str):
@@ -197,8 +236,8 @@ def fm_fields(head: str):
             i += 1
         if more:
             value = _value_over_lines(value, more)
-        elif not _sure(value):
-            value = None
+        else:
+            value = _scalar(value)
         out[k.group(2)] = value
     return out
 # Claude Code parses again, with such values quoted, when the YAML does not parse: the name would change.
@@ -521,6 +560,16 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
             text = item[1:] if item.startswith("\ufeff") else item  # Claude Code drops one BOM first
             if text.lstrip().startswith("---") and answers(_name_in(text.lstrip())):
                 return True
+    # node_modules, .git and the like give no names, unless under commands/, skills/ or a path the manifest names.
+    named = {"commands", "skills"}
+    for d in (_manifest(root), _market_entry(root)):
+        for key in ("commands", "skills"):
+            v = d.get(key)
+            for p in ([v] if isinstance(v, str) else v if isinstance(v, list) else
+                      [e.get("source") for e in v.values() if isinstance(e, dict)] if isinstance(v, dict) else []):
+                if isinstance(p, str):
+                    parts = pathlib.PurePosixPath(os.path.normpath(p)).parts
+                    named.add(parts[0] if parts else "")
     seen_dirs, seen = set(), 0
     for current, dirs, files in os.walk(root, followlinks=True):
         try:
@@ -531,6 +580,9 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
             dirs[:] = []
             continue
         seen_dirs.add(real)
+        rel = os.path.relpath(current, root).split(os.sep)
+        if rel[0] == "." or rel[0] not in named:
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS or (rel[0] == "." and d in named)]
         for n in dirs + files:
             seen += 1
             if seen > MAX_ENTRIES or out_of_time():

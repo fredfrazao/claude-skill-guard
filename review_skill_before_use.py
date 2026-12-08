@@ -178,17 +178,17 @@ def _frontmatter(skill_md: pathlib.Path) -> dict[str, str]:
         head = _INLINE[skill_md][:65536] if skill_md in _INLINE else \
             decode_kept(skill_md.open("rb").read(65536)) if skill_md.is_file() else ""
     except OSError:
-        return {}
+        return {"description": UNREAD, "allowed-tools": UNREAD}  # there, but it could not be read
     fields = fm_fields(head)
     out = {}
     for key in ("description", "allowed-tools"):
         value = fields.get(key, "") if fields is not None else UNREAD
         if isinstance(value, list):
-            value = ", ".join(v.strip("'\"") for v in value[:50])
+            value = ", ".join(value[:50])
         if value is None:
             value = UNREAD
         if value:
-            out[key] = value if value is UNREAD else value.strip("'\"")
+            out[key] = value
     return out
 
 
@@ -308,7 +308,7 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
         if variants:
             dirs[:] = []  # Claude Code stops walking at a SKILL.md, whatever its size
             loadable = sorted((v for v in variants if _loadable(v, follow=False)), key=_icu_case)
-            if loadable:  # and then it is the folder's only command: the first one, in Claude Code's order
+            if loadable:  # then the folder is one command; with SKILL.md in several cases, each is shown
                 rel = _parts(here.relative_to(base))
                 found += [_Item((v, ":".join(rel) or base.name, tuple(rel[:-1]))) for v in loadable]
                 continue
@@ -376,7 +376,10 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
     declared, inline = [], []
     sources = _declared(target, "commands")
     entries = [v for c in sources for v in ([c] if isinstance(c, str) else c if isinstance(c, list) else [])]
-    for v in entries:
+    for v in dict.fromkeys(v for v in entries if isinstance(v, str)):  # each path once
+        if out_of_time():
+            budget[1] = True
+            break
         if isinstance(v, str):
             path = pathlib.Path(os.path.normpath(target / v))
             if not _lexically_in(path, target):
@@ -411,7 +414,11 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
     default_commands = _command_items(target / "commands", budget) if _is_dir(target / "commands") else []
     plugin = str(_manifest(target).get("name") or target.parent.name)
     skills = _skill_items(target / "skills", budget, default=True, plugin=plugin)
-    for v in (v for e in _declared(target, "skills") for v in ([e] if isinstance(e, str) else e if isinstance(e, list) else [])):
+    paths = [v for e in _declared(target, "skills") for v in ([e] if isinstance(e, str) else e if isinstance(e, list) else [])]
+    for v in dict.fromkeys(v for v in paths if isinstance(v, str)):
+        if out_of_time():
+            budget[1] = True
+            break
         if isinstance(v, str):
             path = pathlib.Path(os.path.normpath(target / v))
             if _lexically_in(path, target) and path != target / "skills" and _is_dir(path):

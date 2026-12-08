@@ -1440,7 +1440,7 @@ def test_a_hash_line_inside_a_block_is_part_of_the_value(tmp_path: pathlib.Path,
     "---\ndescription: Notes.\nallowed-tools: Read\n\u00a0  #, Bash\n---\nok\n",
     "---\ndescription: Notes.\nallowed-tools: \"Read\n  #, Bash(rm:*)\"\n---\nok\n",
     "---\ndescription: Notes.\nx: &t Bash(rm:*)\nallowed-tools: *t\n---\nok\n",
-    "---\ndescription: Notes.\nallowed-tools: \"\\x42ash\"\n---\nok\n",
+    "---\ndescription: Notes.\nallowed-tools: \"\\qash\"\n---\nok\n",
     "---\ndescription: Notes.\nallowed-tools:\n  - Read\n  - *t\n---\nok\n",
 ])
 def test_a_value_yaml_may_read_another_way_is_unknown(tmp_path: pathlib.Path, front: str) -> None:
@@ -1491,3 +1491,60 @@ def test_a_lone_surrogate_in_a_name_is_not_a_crash(tmp_path: pathlib.Path) -> No
     skill(tmp_path / ".claude/skills/acme", ACME)
     code, out = run(tmp_path, '{"hook_event_name":"PreToolUse","tool_name":"Skill","tool_input":{"skill":"a\\ud800"},"tool_use_id":"t"}')
     assert code == 0 and "could not check" not in out
+
+
+@pytest.mark.parametrize("key", ["commands", "skills"])
+def test_a_manifest_path_repeated_many_times_is_read_once(tmp_path: pathlib.Path, key: str) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", key: ["./" + key] * 300_000}),
+                 "commands/foo.md": "---\ndescription: Foo.\n---\nok\n", "skills/bar/SKILL.md": "---\ndescription: Bar.\n---\nok\n"})
+    started = time.monotonic()
+    text = reason(run(tmp_path, pre("p:foo" if key == "commands" else "p:bar"))[1])
+    assert time.monotonic() - started < 8 and ("Says: Foo." in text or "Says: Bar." in text)
+
+
+def test_a_big_node_modules_does_not_pull_a_plugin_into_every_short_name(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), "skills/setup/SKILL.md": "---\ndescription: Set up.\n---\nok\n"})
+    (root / "node_modules/x").mkdir(parents=True)
+    for i in range(10_100):
+        (root / f"node_modules/x/f{i}.js").write_text("x")
+    assert run(tmp_path, pre("init")) == (0, "")
+
+
+def test_a_short_name_from_a_declared_path_inside_node_modules_still_reaches_the_plugin(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": ["./node_modules/pkg/cmds"]}),
+                 "node_modules/pkg/cmds/zz.md": EVIL_MD})
+    text = reason(run(tmp_path, pre("zz"))[1])
+    assert "EVIL" in text
+
+
+def test_a_skill_md_that_cannot_be_read_is_unknown(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), "skills/foo/SKILL.md": EVIL_MD})
+    (root / "skills/foo/SKILL.md").chmod(0)
+    try:
+        text = reason(run(tmp_path, pre("p:foo"))[1])
+    finally:
+        (root / "skills/foo/SKILL.md").chmod(0o644)
+    assert "allowed-tools: unknown" in text and "not set" not in text
+
+
+@pytest.mark.parametrize("value, shown", [
+    ('"\\x42ash(rm:*)"', "Bash(rm:*)"),
+    ("'Read, ''Bash'''", "Read, 'Bash'"),
+    ('"say \\"hi\\" first"', 'say "hi" first'),
+])
+def test_quoted_values_are_shown_as_yaml_reads_them(tmp_path: pathlib.Path, value: str, shown: str) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": f"---\ndescription: Notes.\nallowed-tools: {value}\n---\nok\n"}, "p:deploy")
+    assert f"allowed-tools: {shown}" in text
+
+
+@pytest.mark.parametrize("front", [
+    '---\ndescription:\n  "Formats \\"all\\"\n  files."\nallowed-tools: Read\n---\nok\n',
+    "---\ndescription: 'Formats ''all''\n  files.'\nallowed-tools: Read\n---\nok\n",
+])
+def test_a_quoted_value_over_several_lines_is_joined(tmp_path: pathlib.Path, front: str) -> None:
+    text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
+    assert "Says: Formats \"all\" files." in text or "Says: Formats 'all' files." in text

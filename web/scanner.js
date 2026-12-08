@@ -155,26 +155,54 @@
   function valueOverLines(value, more) {
     var items = more.filter(function (m) { return m[0] !== "#"; });
     if (!value && items.length && items.every(function (m) { return m.indexOf("- ") === 0; }))
-      return items.every(function (m) { return sure(pyStrip(m.slice(2))); }) ? items.map(function (m) { return pyStrip(m.slice(2)); }) : undefined;
+      return allRead(items.map(function (m) { return scalar(pyStrip(m.slice(2))); }));
     if (BLOCK_SCALAR.test(value)) return more.join(" ");
     if (more.some(function (m) { return m[0] === "#"; })) return undefined;
     var flow = more.join(" ");
     if (!value && flow[0] === "[" && flow[flow.length - 1] === "]") {
       var inner = flow.slice(1, -1);
       if (/[\[\]{}]/.test(inner)) return undefined;
-      return inner.split(",").filter(function (x) { return pyStrip(x); })
-        .map(function (x) { return pyStrip(x).replace(/^['"]+|['"]+$/g, ""); });
+      return allRead(inner.split(",").filter(function (x) { return pyStrip(x); })
+        .map(function (x) { return scalar(pyStrip(x)); }));
     }
-    if (!sure(value) || more.some(function (m) {
+    var joined = (value ? [value] : []).concat(more).join(" ");
+    if (joined[0] === "'" || joined[0] === '"') return scalar(joined);
+    if (value && "*&!".indexOf(value[0]) >= 0 || more.some(function (m) {
       var k = FIELD_KEY.exec(m);
       return (k && k[0].length === m.length) || /^(?:- |[\[{&*!|>])/.test(m);
     })) return undefined;
     return pyStrip([value].concat(more).join(" "));
   }
-  function sure(value) {  // _sure()
-    if ("*&!".indexOf(value[0]) >= 0 && value) return false;
-    if (value[0] === "'" || value[0] === '"') return value.length > 1 && value[value.length - 1] === value[0] && value.indexOf("\\") < 0;
-    return true;
+  function allRead(values) { return values.indexOf(undefined) >= 0 ? undefined : values; }
+  // _scalar(): a one-line value as YAML reads it, or undefined.
+  var ESCAPES = { "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r",
+    e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\x85", _: "\xa0", L: "\u2028", P: "\u2029" };
+  var HEX = { x: 2, u: 4, U: 8 };
+  function scalar(value) {
+    if (value && "*&!".indexOf(value[0]) >= 0) return undefined;
+    if (value[0] === "'") {
+      var inner = value.slice(1, -1);
+      if (value.length < 2 || value[value.length - 1] !== "'" || inner.split("''").join("").indexOf("'") >= 0) return undefined;
+      return inner.split("''").join("'");
+    }
+    if (value[0] !== '"') return value;
+    var out = "", i = 1;
+    while (i < value.length) {
+      var ch = value[i];
+      if (ch === '"') return i === value.length - 1 ? out : undefined;
+      if (ch !== "\\") { out += ch; i++; continue; }
+      var next = value.slice(i + 1, i + 2);
+      if (next && Object.prototype.hasOwnProperty.call(ESCAPES, next)) { out += ESCAPES[next]; i += 2; }
+      else if (next && Object.prototype.hasOwnProperty.call(HEX, next)) {
+        var digits = value.slice(i + 2, i + 2 + HEX[next]);
+        if (digits.length !== HEX[next] || !/^[0-9A-Fa-f]+$/.test(digits)) return undefined;
+        var code = parseInt(digits, 16);
+        if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return undefined;
+        out += String.fromCodePoint(code);
+        i += 2 + HEX[next];
+      } else return undefined;
+    }
+    return undefined;
   }
   function fmFields(head) {
     var body = fmBlock(head);
@@ -192,7 +220,7 @@
       i++;
       while (i < lines.length && lines[i][0] === " ") { more.push(pyStrip(lines[i])); i++; }
       if (more.length) value = valueOverLines(value, more);
-      else if (!sure(value)) value = undefined;
+      else value = scalar(value);
       out[k[2]] = value;
     }
     return out;
@@ -204,9 +232,9 @@
     var out = {};
     ["description", "allowed-tools"].forEach(function (key) {
       var value = fields === null ? UNREAD : (key in fields ? fields[key] : "");
-      if (Array.isArray(value)) value = value.slice(0, 50).map(function (v) { return v.replace(/^['"]+|['"]+$/g, ""); }).join(", ");
+      if (Array.isArray(value)) value = value.slice(0, 50).join(", ");
       if (value === undefined) value = UNREAD;
-      if (value) out[key] = value === UNREAD ? value : value.replace(/^['"]+|['"]+$/g, "");
+      if (value) out[key] = value;
     });
     return out;
   }

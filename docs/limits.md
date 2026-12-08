@@ -58,12 +58,12 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - Those are read in each form Claude Code takes: a path, a list of paths, a command's `source`, or a command written inside `plugin.json` (`content`). `commands/` is still shown when it is replaced, since more files in the prompt only means more to read.
 - Up to 10,000 commands and skills are listed per plugin, and the prompt says when it stopped early.
 - Past that cap, a call that names a file exactly (`plugin:name`) still looks for that file on disk.
-- `description` and `allowed-tools` are read the same way, plus lists, `>` and `|` blocks and values over several lines. When a value is written in another form (an alias, a tag, escapes), the prompt says it is unknown instead of not set.
+- `description` and `allowed-tools` are read the same way, plus lists, `>` and `|` blocks and values over several lines. Quoted values are shown with their escapes undone, as YAML reads them. When a value is written in another form (an alias, a tag, an escape YAML does not have), the prompt says it is unknown instead of not set.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.
 - A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
-- Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second and 8 levels down. Hidden folders, `node_modules`, virtual environments and symlinked folders are skipped.
+- Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second and 7 levels down. Hidden folders, `node_modules`, virtual environments and symlinked folders are skipped.
 - A nested skill past that is not reviewed. If nothing else has its name, it loads without a prompt and its load commands are blocked.
 - Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, skills-directory plugins, and a worktree that loads the main checkout's skills. These are not reviewed, and their load commands are blocked when their files are not found.
 
