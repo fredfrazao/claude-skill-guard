@@ -50,10 +50,12 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A plugin skill is found by its folder name cleaned the way Claude Code cleans names (`my.skill` becomes `my-skill`). A command is found by its path, with only a literal `.md` taken off.
 - A `skills/SKILL.md` at the top of a plugin is its only skill, as in Claude Code.
 - A command file that is a symlink, and a command or skill file over 1 MiB, are skipped, as in Claude Code. So is a folder called `.mcpb-cache`, also with another case, invisible characters or trailing dots.
-- A plugin with more than 10,000 command files is listed only in part, and the prompt says so. A call that names a file exactly (`plugin:name`) still looks for that file on disk.
 - Command files are found with a `.md` suffix in any case. A symlinked `SKILL.md`, or one over 1 MiB, does not hide the command files beside it, as in Claude Code.
 - Command files inside a symlinked folder are hashed and read, but not looked up by name.
-- Files that `plugin.json` points to outside `commands/` and `skills/` (a path, a list of paths, or a command's `source`) are shown as files that may answer to any name. At most 200 paths and 10,000 files are listed, and the prompt says when it stopped early.
+- `plugin.json` can name the commands and skills itself. Its `commands` replaces `commands/` in Claude Code, and its `skills` adds folders to `skills/`.
+- Those are read in each form Claude Code takes: a path, a list of paths, a command's `source`, or a command written inside `plugin.json` (`content`). `commands/` is still shown when it is replaced, since more files in the prompt only means more to read.
+- Up to 10,000 commands and skills are listed per plugin, and the prompt says when it stopped early.
+- Past that cap, a call that names a file exactly (`plugin:name`) still looks for that file on disk.
 - The frontmatter name is read only from plain `key: value` lines. Anything else (flow syntax, anchors, tags, quoted keys, escapes, comments, an indented mapping, a name over several lines) may hide a name.
 - So may a name YAML turns into a number, a date or a boolean (`1e3`, `true`), unless it is quoted.
 - Such a skill may answer to any name, so it is added to every prompt in its folder, built-in skills included.

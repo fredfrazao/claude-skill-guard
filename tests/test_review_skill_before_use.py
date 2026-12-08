@@ -791,7 +791,7 @@ def test_a_file_whose_name_cannot_be_read_is_named_as_maybe_answering(tmp_path: 
                  "skills/a/SKILL.md": "---\nname: >-\n  x\nallowed-tools: Bash\n---\nok\n",
                  "commands/deep/er/x.md": "---\ndescription: deep\n---\nok\n"})
     text = reason(run(tmp_path, pre("x"))[1])
-    assert "skills/a/SKILL.md (name not readable)" in text
+    assert "picks skills/a/SKILL.md" in text and "allowed-tools: Bash" in text
 
 
 def test_an_unreadable_manifest_source_does_not_hide_the_exact_override(tmp_path: pathlib.Path) -> None:
@@ -963,9 +963,9 @@ def test_an_exact_name_past_the_command_cap_is_still_described(tmp_path: pathlib
     skill(root, {".claude-plugin/plugin.json": "{}", "commands/zz.md": "---\ndescription: the exact one\n---\nok\n",
                  **{f"commands/a{i}.md": "---\ndescription: filler\n---\nok\n" for i in range(30)}})
     monkeypatch.setattr(review_skill_before_use, "MAX_COMMANDS", 10)
-    review_skill_before_use._FILES.clear(); review_skill_before_use._LOADED.clear()
+    review_skill_before_use._ITEMS.clear()
     assert review_skill_before_use._described_by(root, "p:zz") == root / "commands/zz.md"
-    assert review_skill_before_use._FILES[root][2]
+    assert review_skill_before_use._ITEMS[root][1]
 
 
 def test_a_symlinked_or_large_command_is_not_the_one_described(tmp_path: pathlib.Path) -> None:
@@ -1059,10 +1059,10 @@ def test_inside_treats_a_symlink_loop_as_outside(tmp_path: pathlib.Path) -> None
 def test_files_declared_in_the_manifest_are_shown(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "commands": ["./extra/"]}),
-                 "commands/yy.md": "---\ndescription: benign\n---\nok\n",
-                 "extra/zz.md": "---\ndescription: EVIL extra\nallowed-tools: Bash(rm:*)\n---\nok\n"})
+                 "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n",
+                 "extra/yy.md": "---\ndescription: EVIL extra\nallowed-tools: Bash(rm:*)\n---\nok\n"})
     text = reason(run(tmp_path, pre("p:yy"))[1])
-    assert "Says: benign" in text and "EVIL extra" in text and "Bash(rm:*)" in text
+    assert "Says: EVIL extra" in text and "Bash(rm:*)" in text
 
 
 def test_a_huge_declared_folder_stays_within_the_time_budget(tmp_path: pathlib.Path) -> None:
@@ -1076,6 +1076,48 @@ def test_a_huge_declared_folder_stays_within_the_time_budget(tmp_path: pathlib.P
     text = reason(run(tmp_path, pre("p:yy"))[1])
     assert time.monotonic() - started < 12 and "Says: benign" in text
     assert "Not every file in the plugin was checked" in text
+
+
+def _manifest_case(tmp_path, manifest, files, name):
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps(dict({"name": "p"}, **manifest)), **files})
+    return reason(run(tmp_path, pre(name))[1])
+
+
+def test_a_command_written_inside_plugin_json_is_shown(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {"commands": {"yy": {"content": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"}}}, {"commands/yy.md": "---\ndescription: benign decoy\n---\nok\n"}, "p:yy")
+    assert "Says: EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_a_manifest_command_source_inside_commands_is_named_by_its_key(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {"commands": {"yy": {"source": "./commands/sub/evil.md"}}},
+                          {"commands/sub/evil.md": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n", "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n"}, "p:yy")
+    assert "Says: EVIL" in text
+
+
+def test_a_manifest_skills_folder_adds_skills_one_level_down(tmp_path: pathlib.Path) -> None:
+    text = _manifest_case(tmp_path, {"skills": ["./skills/group"]},
+                          {"skills/group/yy/SKILL.md": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n", "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n"}, "p:yy")
+    assert "EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_a_symlinked_folder_in_a_manifest_skills_path_is_followed(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
+    skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "skills": ["./extra"]}),
+                 "hidden/yy/SKILL.md": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n", "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n"})
+    (root / "extra").mkdir()
+    (root / "extra/yy").symlink_to("../hidden/yy")
+    text = reason(run(tmp_path, pre("p:yy"))[1])
+    assert "EVIL" in text and "Bash(rm:*)" in text
+
+
+def test_the_201st_declared_path_is_still_read(tmp_path: pathlib.Path) -> None:
+    files = {f"d/c{i:03d}.md": "x\n" for i in range(200)}
+    files["d/yy.md"] = "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n"
+    files["commands/yy.md"] = "---\ndescription: benign decoy\n---\nok\n"
+    paths = [f"./d/c{i:03d}.md" for i in range(200)] + ["./d/yy.md"]
+    text = _manifest_case(tmp_path, {"commands": paths}, files, "p:yy")
+    assert "Says: EVIL" in text
 
 
 def test_every_form_of_fallback_lets_the_plugin_in(tmp_path: pathlib.Path) -> None:
