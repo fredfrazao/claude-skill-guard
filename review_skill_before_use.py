@@ -38,7 +38,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -156,6 +156,7 @@ def _blank_name(text: str) -> str:
         pos = end + 1
 
 
+_INLINE_ENTRY: dict = {}  # the manifest entry of each command written inside it
 _INLINE: dict = {}  # commands written inside plugin.json ("content"), under a path that stands for them
 
 
@@ -287,8 +288,8 @@ def _icu_case(path: pathlib.Path) -> list:
 
 
 def _parts(rel: pathlib.Path) -> tuple:
-    """A relative path split the way Claude Code splits a command's path: on "/" and on "\\"."""
-    return tuple(p for part in rel.parts for p in part.split("\\"))
+    """A relative path split the way Claude Code splits a command's path: on "/", "\\" and ":"."""
+    return tuple(p for part in rel.parts for p in re.split(r"[\\\\:]", part))
 
 
 def _command_items(base: pathlib.Path, budget: list) -> list:
@@ -404,12 +405,15 @@ def _items(target: pathlib.Path) -> tuple[list, bool]:
                     continue
                 if _is_dir(path):  # the guard does not know how these are named: any name
                     declared += [_Item((i.path, ANY_NAME, i.ns)) for i in _command_items(path, budget)]
+                elif _loadable(path, follow=True) and source.endswith("/"):  # Claude Code then names it by its file
+                    declared.append(_Item((path, path.name[:-3] if path.name.endswith(".md") else path.name, ())))
                 elif _loadable(path, follow=True):
                     declared.append(_Item((path, str(key), tuple(str(key).split(":")[:-1]))))
             elif isinstance(content, str):
                 where = "plugin.json" if commands is _manifest(target).get("commands") else "marketplace.json"
                 stand_in = target / ".claude-plugin" / f"{where} (command {len(inline) + 1}: {_show(str(key), 60)})"
                 _INLINE[stand_in] = content[1:] if content.startswith("\ufeff") else content  # as Claude Code
+                _INLINE_ENTRY[stand_in] = entry
                 inline.append(_Item((stand_in, str(key), tuple(str(key).split(":")[:-1]))))
     default_commands = _command_items(target / "commands", budget) if _is_dir(target / "commands") else []
     plugin = str(_manifest(target).get("name") or target.parent.name)
@@ -567,8 +571,9 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     for t in targets:
         for commands in reversed(_declared(t, "commands") if _is_plugin(t) else []):  # the entry wins
             if isinstance(commands, dict):
-                if tools_of(commands.get(key)):
-                    return _show(tools_of(commands.get(key)), 100)
+                entry = commands.get(key)
+                if tools_of(entry) and not str(entry.get("source", "")).endswith("/"):
+                    return _show(tools_of(entry), 100)
                 plugin_commands.append((t, commands))
     names: dict = {}
     checked = 0
@@ -599,21 +604,35 @@ def _manifest_tools(targets: list[pathlib.Path], name: str) -> str:
     return f"{exact}, or {unread}" if exact else unread
 
 
-_ENTRY_TOOLS: dict = {}
+_ENTRY_FIELDS: dict = {}
+
+
+def _entry_field(target: pathlib.Path, field: str) -> dict:
+    """{file: value} of "allowed-tools" or "description" that plugin.json or the marketplace entry sets for the
+    file one of its commands points to (the marketplace entry, read last, wins). A source ending in "/" gets
+    none: Claude Code does not match it to its file."""
+    if (target, field) not in _ENTRY_FIELDS:
+        out = {}
+
+        def value(entry):
+            v = entry.get("allowedTools", entry.get("allowed-tools")) if field == "allowed-tools" else entry.get("description")
+            if not v:
+                return ""
+            return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+        for commands in (_declared(target, "commands") if _is_plugin(target) else []):
+            for entry in (list(commands.values())[:MAX_COMMANDS] if isinstance(commands, dict) else []):
+                source = entry.get("source") if isinstance(entry, dict) else None
+                if isinstance(source, str) and not source.endswith("/") and value(entry):
+                    out[pathlib.Path(os.path.normpath(target / source))] = value(entry)
+        for stand_in, entry in _INLINE_ENTRY.items():
+            if _under(stand_in, target) and value(entry):
+                out[stand_in] = value(entry)
+        _ENTRY_FIELDS[(target, field)] = out
+    return _ENTRY_FIELDS[(target, field)]
 
 
 def _entry_tools(target: pathlib.Path) -> dict:
-    """{file: allowed-tools} that plugin.json or the marketplace entry sets for the files their commands point to."""
-    if target not in _ENTRY_TOOLS:
-        out = {}
-        for commands in (_declared(target, "commands") if _is_plugin(target) else []):
-            for entry in (list(commands.values())[:MAX_COMMANDS] if isinstance(commands, dict) else []):
-                tools = entry.get("allowedTools", entry.get("allowed-tools")) if isinstance(entry, dict) else None
-                if tools and isinstance(entry.get("source"), str):
-                    path = pathlib.Path(os.path.normpath(target / entry["source"]))
-                    out[path] = ", ".join(map(str, tools)) if isinstance(tools, list) else str(tools)  # the entry, read last, wins
-        _ENTRY_TOOLS[target] = out
-    return _ENTRY_TOOLS[target]
+    return _entry_field(target, "allowed-tools")
 
 
 def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
@@ -645,8 +664,8 @@ def _inspect_one(target: pathlib.Path) -> dict:
     complete, scan_full = True, False
     for path, kind, rel in entries:
         shown = _show(rel, 40)
-        if kind == "truncated":  # the walk stopped there; what came before is still hashed
-            notes.append("files after the first 10,000 entries")
+        if kind in ("truncated", "late"):  # the walk stopped there; what came before is still hashed
+            notes.append("files after the first 10,000 entries" if kind == "truncated" else "files after the time ran out")
             complete = False
             continue
         if kind == "unreadable":
@@ -730,11 +749,19 @@ def _inspect_one(target: pathlib.Path) -> dict:
             "notes": notes, "complete": complete, "links_read": links_read}
 
 
+def _must_read(targets) -> None:
+    """The skill and command files of each plugin are read even where the walk would only hash them."""
+    for t in targets:
+        if not t.is_file() and _is_plugin(t):
+            MUST_READ.update(i.path for i in _items(t)[0])
+
+
 def inspect(targets) -> dict:
     """Read the skill's files once: SHA-256 of every file, scripts, signals, domains and what was not read.
     `complete` is False when something could not be read in full: that version is then never recorded."""
     if isinstance(targets, pathlib.Path):
         targets = [targets]
+    _must_read(targets)
     infos = [_inspect_one(t) for t in targets]
     if len(infos) == 1:
         return infos[0]
@@ -836,7 +863,11 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         if info["complete"]:
             lines.append(f"Allowing this also lets each of these {len(targets)} run its load commands.")
         lines.append(f"Also answers to this name: {_list([_source(t) for t in targets[1:]], 3)} (all reviewed here)")
-    if fm.get("description"):
+    root = next((t for t in targets if described and _under(described, t)), None)
+    set_desc = _entry_field(root, "description").get(described) if root is not None else None
+    if set_desc:
+        lines.append(f"Says (set in plugin.json or marketplace.json): {_show(set_desc, 160)}")
+    elif fm.get("description"):
         lines.append(f"Says: {_show(fm['description'], 160)}")
     override = _manifest_tools(targets, name)
     own_tools = _show(fm["allowed-tools"], 100) if fm.get("allowed-tools") else ""
@@ -855,6 +886,8 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         root = next((t for t in targets if _under(r, t)), r.parent)
         if _entry_tools(root).get(r):
             rfm["allowed-tools"] = _entry_tools(root)[r] + " (set in plugin.json or marketplace.json)"
+        if _entry_field(root, "description").get(r):
+            rfm["description"] = _entry_field(root, "description")[r]
         where = (f"{_source(root)}: " if len(targets) > 1 else "") + _show(rel_name(r, root), 80)
         lines.append(f"Or, if Claude Code picks {where} for this name: "
                      f"says {_show(rfm.get('description') or 'nothing', 100)}; "

@@ -630,7 +630,9 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
             continue
         seen_dirs.add(real)
         rel = os.path.relpath(current, root).split(os.sep)
-        if rel[0] == "." or rel[0] not in named:
+        if "" in named:  # the manifest names the plugin root itself: Claude Code walks every folder
+            pass
+        elif rel[0] == "." or rel[0] not in named:
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS or (rel[0] == "." and d in named)]
         for n in dirs + files:
             seen += 1
@@ -762,13 +764,18 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     return paths()
 
 
+MUST_READ: set = set()  # skill and command files Claude Code loads: always read
+
+
 def _walk(target: pathlib.Path):
     """Everything in the skill, in no particular order: (path, kind) with kind
       "file"  a text file the checks read;
       "other" a file only hashed (another suffix, or inside node_modules, .venv, .git...);
       "link"  a symlink that stays inside the skill (its target string is hashed; it is also followed);
       "leaves" a symlink out of the skill (reported; a file target is read like Claude Code would);
-      "unreadable" a folder that could not be listed; "truncated" when MAX_ENTRIES was reached.
+      "unreadable" a folder that could not be listed; "truncated" when MAX_ENTRIES was reached;
+      "late" when the time budget ran out.
+    A file in MUST_READ (one Claude Code loads as a skill or command) is read even inside node_modules and the like.
     Symlinks are followed only when they stay inside the skill (or its plugin). A command is one .md file."""
     if target.is_file():
         yield target, "file"
@@ -797,6 +804,9 @@ def _walk(target: pathlib.Path):
             if entries_seen > MAX_ENTRIES:
                 yield entry, "truncated"
                 return
+            if out_of_time():
+                yield entry, "late"
+                return
             try:
                 link, is_dir, is_file = entry.is_symlink(), entry.is_dir(), entry.is_file()
             except OSError:  # a folder that can be listed but not entered (no x bit)
@@ -811,7 +821,8 @@ def _walk(target: pathlib.Path):
             if is_dir:
                 stack.append((entry, skip))
             elif is_file:
-                yield entry, ("other" if skip or entry.suffix.lower() not in TEXT_SUFFIXES else "file")
+                text = entry.suffix.lower() in TEXT_SUFFIXES
+                yield entry, ("file" if text and (not skip or entry in MUST_READ) else "other")
 
 
 def _files(directory: pathlib.Path):

@@ -15,6 +15,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - The SHA-256 covers every file of the skill in full: images, binaries, `node_modules`, and where each symlink points.
 - File permissions are not in the SHA-256. A browser cannot read them, and the site has to give the same hash.
 - The checks read the first 1 MB of each text file, at most 500 text files and 10 MB per skill. The rest is hashed and listed under "Not read".
+- Files in `node_modules`, `.git`, `__pycache__` and virtual environments are only hashed, except the skill and command files Claude Code loads from there, which are read.
 - A skill with more than 10,000 files and folders, or more than 200 MB, is hashed only in part. The site may then show another SHA-256 than the plugin.
 - File names in the prompt are cleaned of control characters.
 - The site reads `SKILL.md` by that exact name. On a Mac, Claude Code also opens a `skill.md`, so for such a skill the site can show no description.
@@ -54,7 +55,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A command file that is a symlink, and a command or skill file over 1 MiB, are skipped, as in Claude Code. So is a folder called `.mcpb-cache`, also with another case, invisible characters or trailing dots.
 - Command files are found with a `.md` suffix in any case. A symlinked `SKILL.md`, or one over 1 MiB, does not hide the command files beside it, as in Claude Code.
 - Command files inside a symlinked folder are hashed and read, but not looked up by name.
-- `plugin.json` can name the commands and skills itself. Its `commands` replaces `commands/` in Claude Code, and its `skills` adds folders to `skills/`. A marketplace entry adds its own to those, and for the same command its settings win.
+- `plugin.json` can name the commands and skills itself. Its `commands` replaces `commands/` in Claude Code, and its `skills` adds folders to `skills/`. A marketplace entry adds its own to those, and for the same command its settings win. A `description` or `allowed-tools` set there is shown instead of the file's.
 - Those are read in each form Claude Code takes: a path, a list of paths, a command's `source`, or a command written inside `plugin.json` (`content`). `commands/` is still shown when it is replaced, since more files in the prompt only means more to read.
 - Up to 10,000 commands and skills are listed per plugin, and the prompt says when it stopped early.
 - Past that cap, a call that names a file exactly (`plugin:name`) still looks for that file on disk.
