@@ -127,6 +127,25 @@
   var PY_WS = "[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
   var PY_STRIP = new RegExp("^" + PY_WS + "+|" + PY_WS + "+$", "g");
   function pyStrip(s) { return s.replace(PY_STRIP, ""); }
+  // _value_over_lines() in check_skill_concealment.py.
+  var BLOCK_SCALAR = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?$/;
+  function valueOverLines(value, more) {
+    if (!value && more.every(function (m) { return m.indexOf("- ") === 0; }))
+      return more.map(function (m) { return pyStrip(m.slice(2)); });
+    if (BLOCK_SCALAR.test(value)) return more.join(" ");
+    var flow = more.join(" ");
+    if (!value && flow[0] === "[" && flow[flow.length - 1] === "]") {
+      var inner = flow.slice(1, -1);
+      if (/[\[\]{}]/.test(inner)) return undefined;
+      return inner.split(",").filter(function (x) { return pyStrip(x); })
+        .map(function (x) { return pyStrip(x).replace(/^['"]+|['"]+$/g, ""); });
+    }
+    if (more.some(function (m) {
+      var k = FIELD_KEY.exec(m);
+      return (k && k[0].length === m.length) || /^(?:- |[\[{&*!|>])/.test(m);
+    })) return undefined;
+    return pyStrip([value].concat(more).join(" "));
+  }
   function fmFields(head) {
     var body = fmBlock(head);
     if (body === null) return {};
@@ -142,10 +161,7 @@
       var value = pyStrip(k[3] || ""), more = [];
       i++;
       while (i < lines.length && lines[i][0] === " ") { more.push(pyStrip(lines[i])); i++; }
-      if (more.length) {
-        value = !value && more.every(function (m) { return m.indexOf("- ") === 0; })
-          ? more.map(function (m) { return pyStrip(m.slice(2)); }) : undefined;
-      }
+      if (more.length) value = valueOverLines(value, more);
       out[k[2]] = value;
     }
     return out;

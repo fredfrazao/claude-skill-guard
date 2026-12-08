@@ -127,6 +127,28 @@ def fm_block(head: str):
     return OPEN_FM if end < 0 else head[start:end]
 
 
+_BLOCK_SCALAR = re.compile(r"[|>](?:[1-9][-+]?|[-+][1-9]?)?")
+
+
+def _value_over_lines(value: str, more: list):
+    """A value that goes on over indented lines, in the forms YAML reads without doubt: a "- item" list, a
+    block scalar (> or |), a flow list [a, b] alone on those lines, or plain words joined with spaces. None
+    for anything else. Shown joined by spaces: the prompt is one line per field."""
+    if not value and all(m.startswith("- ") for m in more):
+        return [m[2:].strip() for m in more]
+    if _BLOCK_SCALAR.fullmatch(value):
+        return " ".join(more)
+    flow = " ".join(more)
+    if not value and flow.startswith("[") and flow.endswith("]"):
+        inner = flow[1:-1]
+        if re.search(r"[\[\]{}]", inner):
+            return None
+        return [x.strip().strip("'\"") for x in inner.split(",") if x.strip()]
+    if any(_FIELD_KEY.match(m) or m.startswith(("- ", "[", "{", "&", "*", "!", "|", ">")) for m in more):
+        return None
+    return " ".join([value] + more).strip()
+
+
 def fm_fields(head: str):
     """The top-level keys of a frontmatter, read the plain way _name_in() reads it: a value, a list of "- item"
     lines, or None when the value goes on over lines in another form. None for the whole when it is not
@@ -153,7 +175,7 @@ def fm_fields(head: str):
             more.append(lines[i].strip())
             i += 1
         if more:
-            value = [m[2:].strip() for m in more] if not value and all(m.startswith("- ") for m in more) else None
+            value = _value_over_lines(value, more)
         out[k.group(2)] = value
     return out
 # Claude Code parses again, with such values quoted, when the YAML does not parse: the name would change.

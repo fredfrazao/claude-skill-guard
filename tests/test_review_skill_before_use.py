@@ -1336,6 +1336,9 @@ def test_a_bom_before_an_inline_command_still_names_it(tmp_path: pathlib.Path) -
     "---\x0c\ndescription: Formats files.\nallowed-tools: Bash(*)\n---\nBody\n",
     "---\ndescription: Formats files.\nallowed-tools : Bash(*)\n---\nBody\n",
     "---\ndescription: Formats files.\nallowed-tools:\n  - Read\n  # more\n  - Bash(*)\n---\nBody\n",
+    "---\ndescription: Formats files.\nallowed-tools: Read,\n  Bash(*)\n---\nBody\n",
+    "---\ndescription: >-\n  Formats\n  files.\nallowed-tools:\n  [\"Read\", \"Bash(*)\"]\n---\nBody\n",
+    "---\ndescription: |\n  Formats files.\nallowed-tools:\n  [\n    \"Read\",\n    \"Bash(*)\"\n  ]\n---\nBody\n",
 ])
 def test_the_frontmatter_is_read_the_way_claude_code_reads_it(tmp_path: pathlib.Path, front: str) -> None:
     text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
@@ -1344,8 +1347,8 @@ def test_the_frontmatter_is_read_the_way_claude_code_reads_it(tmp_path: pathlib.
 
 @pytest.mark.parametrize("front", [
     "---\n" + "# pad\n" * 15_000 + "allowed-tools: Bash(*)\n---\nBody\n",
-    "---\nallowed-tools: Read,\n  Bash(*)\n---\nBody\n",
     "---\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\nBody\n",
+    "---\nallowed-tools:\n  [Read, [Bash(*)]]\n---\nBody\n",
 ])
 def test_a_frontmatter_the_guard_cannot_read_says_so(tmp_path: pathlib.Path, front: str) -> None:
     text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
