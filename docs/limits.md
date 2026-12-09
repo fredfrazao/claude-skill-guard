@@ -30,7 +30,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 
 ## Time
 
-- The review stops reading after 4.5 seconds, within the 15-second hook timeout. It then says what it did not read.
+- The review stops reading after 4.5 seconds, within the 15-second hook timeout, also in the middle of a long file. It then says what it did not read.
 - Reading takes about 0.6 seconds per MB of text, so a skill with several MB of text runs out of time.
 - A file crafted to slow the checks down can make the hook time out. `onFailure: "block"` then stops the call.
 

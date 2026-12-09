@@ -25,7 +25,7 @@ What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreToolUse`). It reads the skill's files without executing anything, and shows you the Claude Code permission prompt with a summary:
 
 - **From:** a plugin (name, marketplace, version), your skills or the project's `.claude/skills`, plus the file count and a SHA-256 of every file;
-- **Says:** the `description`, and the `allowed-tools` from the frontmatter;
+- **Says:** the `description` and `when_to_use`, and the `allowed-tools` from the frontmatter (a lone `*` is shown as every tool);
 - **Scripts:** the scripts the skill ships;
 - **Can:** what its files do, each with the first `file:line`:
   - runs shell when it loads (`` !`cmd` `` or a ` ```! ` block);
