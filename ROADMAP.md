@@ -16,7 +16,6 @@ This is a direction, not a commitment. If something here matters to you, or is m
 
 Ways a skill can still reach Claude without the prompt, most of them listed in [docs/limits.md](docs/limits.md).
 
-- Skills you start yourself with `/skill` go through the same review as the ones Claude picks.
 - Reading the files of a skill you haven't allowed, with `Read` or `Grep`, asks first.
 - A symlink that points outside the skill is followed and checked, within the same limits.
 - Skills that a git worktree loads from the main checkout are found and reviewed.
