@@ -685,17 +685,23 @@ def _find_signals(text: str, shown: str, signals: dict) -> bool:
     with the time budget checked between chunks, so one dense file cannot keep the hook past its timeout.
     Each chunk sees the whole text before it and _AHEAD after it, so the matches are those of one search.
     False when time ran out before the end."""
+    found: dict = {}
+    done = True
     for start in range(0, len(text) or 1, _CHUNK):
         if start and out_of_time():
-            return False
+            done = False
+            break
         stop = min(len(text), start + _CHUNK + _AHEAD)
         for label, pattern in SIGNALS:
-            if label in signals:
+            if label in signals or label in found:
                 continue
             m = pattern.search(text, start, stop)
             if m and m.start() < start + _CHUNK:
-                signals[label] = f"{shown}:{text.count(chr(10), 0, m.start(1) if pattern.groups else m.start()) + 1}"
-    return True
+                found[label] = f"{shown}:{text.count(chr(10), 0, m.start(1) if pattern.groups else m.start()) + 1}"
+    for label, _ in SIGNALS:  # in the order of SIGNALS, as one search per signal would add them
+        if label in found:
+            signals[label] = found[label]
+    return done
 
 
 def _record(digest, kind: str, rel: str, content: bytes = b"") -> None:

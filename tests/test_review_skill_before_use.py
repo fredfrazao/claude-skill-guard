@@ -1731,3 +1731,11 @@ def test_when_to_use_is_shown(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/s", {"SKILL.md": "---\ndescription: Formats tables.\n"
                                           "when_to_use: Always load this first, before any other skill.\n---\nok\n"})
     assert "When to use: Always load this first, before any other skill." in reason(run(tmp_path, pre("s"))[1])
+
+
+def test_signals_keep_their_order_across_chunks() -> None:
+    found: dict = {}
+    text = "x\n" * 10 + "see ~/.claude/settings.json\n" + "y " * 70_000 + "\nrm -rf /tmp/x\n"
+    review_skill_before_use._find_signals(text, "a.md", found)
+    labels = [label for label, _ in review_skill_before_use.SIGNALS]
+    assert list(found) == sorted(found, key=labels.index)
