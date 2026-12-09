@@ -256,6 +256,10 @@ and what was found.
 
 What skill-guard does not cover, and where its checks stop: [docs/limits.md](docs/limits.md).
 
+## Roadmap
+
+Where skill-guard is heading, and what it will not do: [ROADMAP.md](ROADMAP.md).
+
 ## Development
 
 ```bash
