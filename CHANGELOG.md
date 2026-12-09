@@ -2,6 +2,11 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.9.1 (2026-12-09)
+
+- On macOS and Windows, a skill whose `SKILL.md` is written in lower case (`skill.md`) is read and hashed once. It was read twice, so the plugin showed a different SHA-256 than on Linux and on the site, and could report a concealment phrase twice.
+- Skills allowed with 1.9.0 or older on macOS or Windows that have a lower-case `skill.md` are asked about once more.
+
 ## 1.9.0 (2026-12-09)
 
 - **New: Claude reading a skill's files asks first.** Before `Read` or `Grep` on a file of a skill you have not allowed, you are asked, because its text would reach Claude without the review.
