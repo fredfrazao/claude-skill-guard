@@ -1,0 +1,34 @@
+name: Bug
+description: The guard asks when it shouldn't, misses or misreads something, or fails.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw. Paste the hook's message if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: skill
+    attributes:
+      label: A skill that shows it
+      description: The smallest SKILL.md (and files) that reproduces it. Leave out anything private.
+      render: markdown
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: skill-guard, Claude Code, Python and the operating system.
+      placeholder: skill-guard 1.8.0, Claude Code 2.x, Python 3.12, macOS 26
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it is installed
+      options:
+        - From the marketplace
+        - By hand, with the hooks in settings.json
+    validations:
+      required: true

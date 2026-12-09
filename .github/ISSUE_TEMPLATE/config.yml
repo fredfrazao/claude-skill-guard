@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a way around the guard
+    url: https://github.com/fredfrazao/claude-skill-guard/security/advisories/new
+    about: A skill that gets past the prompt is a vulnerability. Report it privately, not in an issue.
+  - name: Known limits
+    url: https://github.com/fredfrazao/claude-skill-guard/blob/main/docs/limits.md
+    about: Check whether what you see is already listed as a limit.

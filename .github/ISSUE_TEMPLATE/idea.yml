@@ -1,0 +1,16 @@
+name: Idea
+description: A new check, a better summary, or something the guard should cover.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What a skill can do today without you noticing, or what is hard to use.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you suggest
+      description: Keep in mind the guard only reads local files, never runs a skill's code and never goes to the network.

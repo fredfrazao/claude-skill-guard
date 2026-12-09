@@ -1,0 +1,24 @@
+name: Windows test report
+description: How the guard behaves on a real Windows machine.
+labels: [question]
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Windows, Claude Code, and how Python is installed (python3, py, Microsoft Store).
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: What worked
+      options:
+        - label: A skill Claude picks shows the summary in the prompt.
+        - label: Changing a file in an allowed skill asks again.
+        - label: Typing /skill-name stops it once, and typing it again allows it.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Errors and notes
+      description: Any hook error as Claude Code shows it. Say if the skill folder has symlinks or junctions, or is on another drive.
