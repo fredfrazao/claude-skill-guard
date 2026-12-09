@@ -145,7 +145,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.1
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.2
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -161,7 +161,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.7.1/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.7.2/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -250,6 +250,7 @@ and what was found.
 - The SHA-256 covers every file of the skill in full, so any change asks again. Where the checks stop early (very large skills, symlinks to folders, slow reads), that version is asked about each time.
 - The only files written are in `~/.claude/skill-guard/`. `allowed.json` keeps, per allowed skill, the SHA-256, the date and what that version could do, never the text of a credential-looking value.
 - Skill names are checked before they are used in a path, so a crafted name cannot reach other folders.
+- Every file the plugin reads and writes is listed in [plugin/README.md](plugin/README.md).
 
 ## Limits
 
@@ -261,6 +262,8 @@ What skill-guard does not cover, and where its checks stop: [docs/limits.md](doc
 python3 -m pip install pytest
 python3 -m pytest -q
 ```
+
+The plugin is the `plugin/` folder, and the repo root is the marketplace that points to it. Only what runs goes in `plugin/`; the tests, the fixtures and the site's scanner stay outside it.
 
 The site's browser scanner (`web/scanner.js`) runs the same checks as the two hooks. Its patterns are generated from the Python scripts, which stay the source of truth:
 

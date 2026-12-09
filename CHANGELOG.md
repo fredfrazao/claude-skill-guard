@@ -2,6 +2,14 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.7.2 (2026-12-09)
+
+- **The plugin now lives in `plugin/`.** That folder holds only what runs: the hooks, the two scripts, a README, the licence and the icon. The tests and their fixtures stay outside it.
+- **To update by hand, take the scripts from `plugin/`.** The marketplace install finds the new folder by itself.
+- **Fix: a change to a skill's allowed tools is named.** The summary of what changed said "only the text changed" when only `allowed-tools` changed, in the file or in the marketplace entry. Now it shows the old and new value.
+- For a skill you allowed before 1.7.2, the summary says the old allowed tools were not kept, so you check them yourself.
+- The plugin has an icon, and `plugin/README.md` lists every file the plugin reads and writes.
+
 ## 1.7.1 (2026-12-09)
 
 - **Fix: a change to a plugin's marketplace entry asks again.** The entry can add commands and set their allowed tools from outside the plugin folder, and it was not in the SHA-256. Plugin skills from a marketplace are asked about once more.

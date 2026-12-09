@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "review_skill_before_use.py"
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "plugin" / "review_skill_before_use.py"
 sys.path.insert(0, str(SCRIPT.parent))
 
 import check_skill_concealment  # noqa: E402
@@ -1681,6 +1681,30 @@ def test_a_change_to_the_marketplace_entry_asks_again(tmp_path: pathlib.Path) ->
     catalog.write_text(json.dumps(data))
     text = reason(run(tmp_path, pre("p:yy", "toolu_3"))[1])
     assert "Bash(*)" in text
+    assert "  allowed-tools: not set -> Bash(*)" in text and "only the text changed" not in text
+
+
+def test_a_tools_change_in_the_frontmatter_is_named(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/skills/setup"
+    skill(root, ACME)
+    allow(tmp_path, "setup")
+    (root / "SKILL.md").write_text(ACME["SKILL.md"].replace("allowed-tools: Bash, Read", "allowed-tools: Bash(*), Read, Write"))
+    text = reason(run(tmp_path, pre("setup", "toolu_2"))[1])
+    assert "  allowed-tools: Bash, Read -> Bash(*), Read, Write" in text and "only the text changed" not in text
+
+
+def test_an_approval_from_before_1_7_2_does_not_claim_only_text(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / ".claude/skills/setup"
+    skill(root, ACME)
+    allow(tmp_path, "setup")
+    state = tmp_path / ".claude/skill-guard/allowed.json"
+    data = json.loads(state.read_text())
+    del data["setup"]["facts"]["tools"]  # what 1.7.1 and older kept
+    state.write_text(json.dumps(data))
+    (root / "SKILL.md").write_text(ACME["SKILL.md"].replace("allowed-tools: Bash, Read", "allowed-tools: Bash(*)"))
+    text = reason(run(tmp_path, pre("setup", "toolu_2"))[1])
+    assert "allowed-tools were not kept, so check them below" in text and "only the text changed" not in text
+    assert "allowed-tools: Bash(*)" in text
 
 
 def test_dense_files_stop_at_the_time_budget(tmp_path: pathlib.Path) -> None:

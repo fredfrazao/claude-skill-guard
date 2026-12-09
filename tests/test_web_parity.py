@@ -12,7 +12,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "skills"
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "plugin"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import check_skill_concealment as concealment  # noqa: E402

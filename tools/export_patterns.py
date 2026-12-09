@@ -14,7 +14,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "plugin"))
 
 import check_skill_concealment as concealment  # noqa: E402
 import review_skill_before_use as review  # noqa: E402

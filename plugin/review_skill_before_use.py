@@ -879,10 +879,24 @@ MAX_PENDING = 50
 PENDING = "skill-guard/pending"
 
 
-def facts(info: dict, hits: list[str]) -> dict:
+def _tools_now(targets: list[pathlib.Path], name: str) -> str:
+    """The allowed-tools Claude Code applies to this name: the manifest's over the file's own."""
+    override = _manifest_tools(targets, name)
+    if override == TOO_MANY:
+        return "unknown"
+    if override:
+        return override
+    described = next((d for d in (_described_by(t, name) for t in targets) if d), None)
+    if not described:
+        return "unknown"
+    return _cut(str(_frontmatter(described).get("allowed-tools") or "not set"), 300)
+
+
+def facts(info: dict, hits: list[str], tools: str) -> dict:
     """What the approved version could do, kept to show what a later version adds or drops."""
     return {"scripts": info["scripts"], "signals": info["signals"], "domains": info["domains"],
-            "hides": sorted({_LINE.sub(' "', h, count=1) for h in hits})}  # file "phrase", without the line
+            "hides": sorted({_LINE.sub(' "', h, count=1) for h in hits}),  # file "phrase", without the line
+            "tools": tools}
 
 
 def diff(old: dict, new: dict, limit: int = 8) -> list[str]:
@@ -892,8 +906,13 @@ def diff(old: dict, new: dict, limit: int = 8) -> list[str]:
         lines += [f"+ {label}: {x}" for x in b if x not in a] + [f"- {label}: {x}" for x in a if x not in b]
     a, b = old.get("signals") or {}, new.get("signals") or {}
     lines += [f"+ can: {k} ({v})" for k, v in b.items() if k not in a] + [f"- can: {k}" for k in a if k not in b]
+    if "tools" in old and old.get("tools") != new.get("tools"):  # versions before 1.7.2 did not keep them
+        lines.insert(0, f"allowed-tools: {_cut(str(old['tools']), 100)} -> {_cut(str(new.get('tools')), 100)}")
     if not lines:
-        return ["no new scripts, domains, risky actions or hidden instructions: only the text changed"]
+        if "tools" not in old:
+            return ["no new scripts, domains, risky actions or hidden instructions; that version's allowed-tools "
+                    "were not kept, so check them below"]
+        return ["no new scripts, domains, risky actions, hidden instructions or allowed-tools: only the text changed"]
     return lines[:limit] + ([f"(+{len(lines) - limit} more)"] if len(lines) > limit else [])
 
 
@@ -915,7 +934,7 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
         if len(old_sha) != 64:
             lines.append("  (allowed by an older skill-guard, which kept a shorter SHA-256: asked once more)")
         if isinstance(before.get("facts"), dict):
-            lines += ["  " + d for d in diff(before["facts"], facts(info, hits))]
+            lines += ["  " + d for d in diff(before["facts"], facts(info, hits, _tools_now(targets, name)))]
     lines.append(f"From: {_source(targets[0])}, {info['files']} file(s), sha256 {info['sha'][:12]}")
     if any(_is_plugin(t) for t in targets):
         lines.append("This covers the whole plugin: its manifest can give this name to any file in it."
@@ -1126,7 +1145,7 @@ def main(payload: dict) -> None:
             _pending(s).pop(call, None)
             if shown.get("sha") == info["sha"] and info["complete"]:
                 s[name] = {"sha": info["sha"], "parts": info["parts"], "date": datetime.date.today().isoformat(),
-                           "facts": facts(info, hits)}
+                           "facts": facts(info, hits, _tools_now(targets, name))}
         _update(record)
         if shown.get("sha") != info["sha"]:
             _emit({"systemMessage": f"skill-guard: '{_show(name)}' changed between the prompt and its use, so this "

@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "skill-guard",
-      "source": "./",
+      "source": "./plugin",
       "description": "Shows you what a Claude Code skill does and asks before it loads; warns when a skill tells Claude to hide something from you.",
       "category": "security"
     }

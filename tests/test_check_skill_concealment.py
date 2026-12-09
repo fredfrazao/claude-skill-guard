@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check_skill_concealment.py"
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "plugin" / "check_skill_concealment.py"
 
 
 def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tuple[int, str]:
