@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True  # no __pycache__ beside the scripts: the plugin'
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, start_clock,
+    ANY_NAME, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, plugin_roots, rel_name, scan, skill_dirs, skill_name, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -1082,9 +1082,10 @@ def _block_typed(reason: str) -> None:
 # A /skill you typed has no prompt: it is blocked once with the summary, and typing it again in the same
 # session, for the same version, within this many seconds is your yes.
 TYPED_WINDOW = 600
+ONCE_WINDOW = 120  # how long the load commands of a skill you ran once that way may run
 
 
-def _remember(key: str, entry: dict) -> None:
+def _remember(key: str, entry: dict) -> bool:
     def change(s: dict) -> None:
         now = time.time()
         pending = {k: v for k, v in _pending(s).items()  # a day is enough to answer a prompt
@@ -1094,7 +1095,7 @@ def _remember(key: str, entry: dict) -> None:
         s[PENDING] = dict(newest)
         if isinstance(s.get("_pending"), dict) and "sha" not in s["_pending"]:
             del s["_pending"]  # where skill-guard 1.6 kept them
-    _update(change)
+    return _update(change)
 
 
 # Where a loading skill's commands come from, when skill-guard does not review that source.
@@ -1131,9 +1132,17 @@ def shell_command(payload: dict) -> None:
     for key, pending in _pending(state).items():
         if key and (call == key or call.startswith(key + ":")) and covers(pending):
             return
+    once = _pending(state).get(_typed_key(str(payload.get("session_id") or ""), name))
+    if payload.get("session_id") and isinstance(once, dict) and once.get("name") == name \
+            and 0 <= time.time() - _at({"at": once.get("once")}) < ONCE_WINDOW:
+        return  # you typed it twice to run it this once
     _block_shell(f"skill-guard: '{_show(name)}' (sha256 {info['sha'][:12]}) has not been reviewed, so the commands "
-                 "it runs while loading are blocked. Ask Claude to use the skill: the permission prompt shows what "
-                 "it does, and once you allow it, its commands run.")
+                 f"it runs while loading are blocked. Ask Claude to use the skill, or type /{_show(name)} twice: the "
+                 "summary shows what it does, and once you allow it, its commands run.")
+
+
+def _typed_key(session: str, name: str) -> str:
+    return f"typed:{session[:100]}:{name}"
 
 
 def typed_command(payload: dict) -> None:
@@ -1142,50 +1151,60 @@ def typed_command(payload: dict) -> None:
         return  # an MCP prompt is not a skill
     if str(payload.get("command_source") or "") in NOT_OURS:
         return
-    name = str(payload.get("command_name") or "").strip()
-    if not name:
-        typed = str(payload.get("prompt") or "").strip()
-        name = typed.split()[0].lstrip("/") if typed.startswith("/") and typed.split() else ""
-    name = name.lstrip("/")
+    name = skill_name(payload)[0].lstrip("/")  # the plugin:skill form from either field, as the warning hook reads it
     if not name:
         return
     targets = skill_dirs(name)
     plugin = name.rpartition(":")[0].split(":")[0]
-    key = f"typed:{str(payload.get('session_id') or '')[:100]}:{name}"
+    if not targets and not (plugin and _plugin_roots(plugin)):
+        return  # built-in or not on disk: nothing to review
+    if targets and all(_trusted(t) for t in targets):
+        return
+    info = inspect(targets) if targets else None
     state = _load(STATE)
-    shown = _pending(state).get(key)
-    fresh = isinstance(shown, dict) and shown.get("name") == name and time.time() - _at(shown) < TYPED_WINDOW
-    if not targets:
-        if not (plugin and _plugin_roots(plugin)):
-            return  # built-in or not on disk: nothing to review
-        if fresh and shown.get("sha") == "":
-            _update(lambda s: _pending(s).pop(key, None))
-            return
-        _remember(key, {"name": name, "sha": "", "parts": []})
-        _block_typed(f"skill-guard could not find the files of '{_show(name)}' in the plugin '{_show(plugin)}', so it "
-                     f"cannot show what it does. To run it anyway, only if you trust that plugin, type the command "
-                     f"again within {TYPED_WINDOW // 60} minutes.")
-        return
-    if all(_trusted(t) for t in targets):
-        return
-    info = inspect(targets)
     before = state.get(name) if isinstance(state.get(name), dict) else None
-    if before and before.get("sha") == info["sha"] and info["complete"]:
+    if info and info["complete"] and before and before.get("sha") == info["sha"]:
         return
-    if fresh and shown.get("sha") == info["sha"]:
-        hits = [h for t in targets for h in scan(t)[0]]
+    # A version read in full is pinned by its SHA-256. One that is not (files not found, or the time ran out, when
+    # the SHA-256 depends on where reading stopped) can only run once, and is shown again next time.
+    pinned = info["sha"] if info and info["complete"] else "*"
+    if info:
+        body = summary(name, targets, info, before, typed=True)
+        body, tail = body.rsplit("\n", 1)
+    else:
+        body = (f"skill-guard could not find the files of '{_show(name)}' in the plugin '{_show(plugin)}', so it "
+                "cannot show what it does.")
+        tail = (f"To run it anyway, only if you trust that plugin, type the command again within "
+                f"{TYPED_WINDOW // 60} minutes.")
+    session = str(payload.get("session_id") or "")
+    if not session:
+        _block_typed(body + "\nClaude Code did not say which session this is, so typing the command again cannot "
+                     "allow it. Ask Claude to use the skill instead.")
+        return
+    key = _typed_key(session, name)
+    shown = _pending(state).get(key)
+    if isinstance(shown, dict) and shown.get("name") == name and shown.get("sha") == pinned \
+            and time.time() - _at(shown) < TYPED_WINDOW:
+        hits = [h for t in targets for h in scan(t)[0]] if pinned != "*" else []
 
-        def record(s: dict) -> None:
+        def answer(s: dict) -> None:
+            if pinned == "*":  # this once: the commands it runs while loading may run for a short while
+                _pending(s)[key] = {"name": name, "sha": "*ran", "at": time.time(), "once": time.time()}
+                return
             _pending(s).pop(key, None)
-            if info["complete"]:
-                s[name] = {"sha": info["sha"], "parts": info["parts"], "date": datetime.date.today().isoformat(),
-                           "facts": facts(info, hits, _tools_now(targets, name))}
-        _update(record)
-        if info["complete"]:
+            s[name] = {"sha": info["sha"], "parts": info["parts"], "date": datetime.date.today().isoformat(),
+                       "facts": facts(info, hits, _tools_now(targets, name))}
+        if not _update(answer):
+            _block_typed(f"skill-guard could not save your answer in {STATE}, so '{_show(name)}' was not run. "
+                         "Ask Claude to use the skill instead.")
+        elif pinned != "*":
             _emit({"systemMessage": f"skill-guard: allowed '{_show(name)}' (sha256 {info['sha'][:12]})."})
         return
-    _remember(key, {"name": name, "sha": info["sha"], "parts": info["parts"]})
-    _block_typed(summary(name, targets, info, before, typed=True))
+    if not _remember(key, {"name": name, "sha": pinned, "parts": info["parts"] if info else []}):
+        _block_typed(body + f"\nskill-guard could not save its state in {STATE}, so typing the command again "
+                     "cannot allow it. Ask Claude to use the skill instead.")
+        return
+    _block_typed(body + "\n" + tail)
 
 
 def main(payload: dict) -> None:

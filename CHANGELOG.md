@@ -6,7 +6,8 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 
 - **New: a skill you type yourself (`/skill`) is reviewed too.** Claude Code has no prompt on that path, so a version you have not allowed is stopped once with the same summary. Typing the command again within 10 minutes, in the same session, allows that version and runs it.
 - A skill that Claude may not call (`disable-model-invocation: true`) can now be allowed, by typing it twice.
-- An approval from either path counts on the other, and lets the skill's load commands run.
+- An approval from either path counts on the other for the same name, and lets the skill's load commands run.
+- A skill that could not be read in full runs once when typed again, with its load commands for two minutes in that session.
 - The plugin adds a hook on `UserPromptExpansion`, with `onFailure: "block"`. If you installed by hand, add the new entry from the README.
 
 ## 1.7.3 (2026-12-09)

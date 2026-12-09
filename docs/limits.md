@@ -8,7 +8,8 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - Only common invisible characters are taken out before matching (zero-width ones, U+2060, U+FEFF). Others, such as tag characters or a soft hyphen, can still break a phrase.
 - The concealment warning runs after the skill is loaded and does not stop it. The phrases are already in the summary you see before it loads, on both paths.
 - A skill you type yourself (`/skill`) has no prompt in Claude Code. It is stopped once with the summary, and typing it again within 10 minutes in the same session is your yes.
-- So a typed skill you have not allowed always stops in `claude -p`, where each run is a new session.
+- So a typed skill you have not allowed stops in `claude -p`, where each run is a new session unless it resumes one. Without a session id, typing it again never allows it.
+- A typed skill that could not be read in full, or whose files are not found, runs once and is shown again next time. Its load commands may run for two minutes in that session.
 - Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
 - `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
 

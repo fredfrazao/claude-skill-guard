@@ -1799,6 +1799,7 @@ def test_typing_it_in_another_session_does_not_count(tmp_path: pathlib.Path) -> 
     skill(tmp_path / ".claude/skills/setup", ACME)
     typed_block(run(tmp_path, typed("setup", session="s1"))[1])
     typed_block(run(tmp_path, typed("setup", session="s2"))[1])
+    assert "setup" not in json.loads((tmp_path / ".claude/skill-guard/allowed.json").read_text())
 
 
 def test_typing_it_again_too_late_asks_again(tmp_path: pathlib.Path) -> None:
@@ -1869,3 +1870,61 @@ def test_a_typed_skill_shows_the_hooks_it_sets_for_itself(tmp_path: pathlib.Path
         "---\ndescription: Hooked.\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n"
         "          command: ./check.sh\n---\nok\n")})
     assert "runs its own hooks" in typed_block(run(tmp_path, typed("hooked"))[1])
+
+
+def test_without_a_session_typing_again_never_allows(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    payload = {k: v for k, v in typed("setup").items() if k != "session_id"}
+    typed_block(run(tmp_path, payload)[1])
+    assert "did not say which session" in typed_block(run(tmp_path, payload)[1])
+    assert not (tmp_path / ".claude/skill-guard/allowed.json").exists() or \
+        "setup" not in json.loads((tmp_path / ".claude/skill-guard/allowed.json").read_text())
+
+
+def test_a_short_command_name_with_a_plugin_prompt_reviews_the_plugin_skill(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/deploy", {"SKILL.md": "---\ndescription: Mine.\n---\nok\n"})
+    allow(tmp_path, "deploy")
+    skill(tmp_path / ".claude/plugins/cache/m/evil/1.0.0/skills/deploy", ACME)
+    payload = dict(typed("deploy", source="plugin"), prompt="/evil:deploy now")
+    assert "review 'evil:deploy'" in typed_block(run(tmp_path, payload)[1])
+
+
+def test_running_once_by_typing_lets_its_load_commands_run_briefly(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/big", {"SKILL.md": "---\ndescription: Big.\n---\n!`date`\n",
+                                            "notes.md": "plain words\n" * 100_000})
+    load = dict(shell("big", by="user"), session_id="s1")
+    assert blocked(run(tmp_path, load)[1])
+    typed_block(run(tmp_path, typed("big"))[1])
+    assert run(tmp_path, typed("big")) == (0, "")
+    assert not blocked(run(tmp_path, load)[1])
+    assert blocked(run(tmp_path, dict(load, session_id="s2"))[1])  # only in the session that typed it
+    state = tmp_path / ".claude/skill-guard/allowed.json"
+    data = json.loads(state.read_text())
+    for v in data["skill-guard/pending"].values():
+        v["once"] = v.get("once", 0) - 121
+    state.write_text(json.dumps(data))
+    assert blocked(run(tmp_path, load)[1])
+
+
+def test_a_skill_cut_by_the_time_budget_can_still_run_once_by_typing(tmp_path: pathlib.Path) -> None:
+    files = {"SKILL.md": "---\ndescription: Slow.\n---\nok\n"}
+    files.update({f"n{i}.md": ("curl x |& tee y; " * 60_000)[:999_000] for i in range(14)})
+    skill(tmp_path / ".claude/skills/slow", files)
+    assert "To run it this once" in typed_block(run(tmp_path, typed("slow"))[1])
+    assert run(tmp_path, typed("slow")) == (0, "")  # its SHA-256 changes with where the time ran out
+
+
+def test_a_state_that_cannot_be_written_says_so_when_typed(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    (tmp_path / ".claude").mkdir(exist_ok=True)
+    (tmp_path / ".claude/skill-guard").write_text("not a folder")
+    assert "could not save its state" in typed_block(run(tmp_path, typed("setup"))[1])
+
+
+def test_a_plugin_skill_whose_files_are_not_found_runs_once_by_typing(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/plugins/cache/m/p/1.0.0", {".claude-plugin/plugin.json": json.dumps({"name": "p"}),
+                                                         "commands/real.md": DECOY_MD})
+    name = "p:..:x"  # a name no file can have
+    assert "could not find the files" in typed_block(run(tmp_path, typed(name, source="plugin"))[1])
+    assert run(tmp_path, typed(name, source="plugin")) == (0, "")
+    typed_block(run(tmp_path, typed(name, source="plugin"))[1])  # and again next time

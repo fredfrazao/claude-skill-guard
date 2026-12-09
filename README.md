@@ -88,7 +88,8 @@ A skill you start with `/skill` or `/plugin:skill` never reaches the Skill tool,
 - Type the command again within 10 minutes, in the same session, to allow that version and run it. If the skill changed in between, you see the new summary instead.
 - A version you allowed before, from either path, runs straight away.
 - A skill that Claude may not call (`disable-model-invocation: true`) can only be allowed this way.
-- In a non-interactive run (`claude -p`), each run is a new session, so a typed skill you have not allowed is always stopped.
+- A skill that could not be read in full runs once when you type it again, with its load commands for two minutes in that session. It is shown again next time.
+- In a non-interactive run (`claude -p`), each run is a new session unless it resumes one, so a typed skill you have not allowed is stopped.
 
 ## Block commands at load
 
