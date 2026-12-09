@@ -20,11 +20,13 @@ Ways a skill can still reach Claude without the prompt, most of them listed in [
 - Reading the files of a skill you haven't allowed, with `Read` or `Grep`, asks first.
 - A symlink that points outside the skill is followed and checked, within the same limits.
 - Skills that a git worktree loads from the main checkout are found and reviewed.
+- Plugins placed in `~/.claude/skills/` are reviewed as plugins, like the ones installed from a marketplace.
 
-## Better detection
+## Better detection and reading
 
 - Text is normalised before matching (Unicode NFKC), with one list of invisible characters for every check.
 - Code saved to a file and run later in the same script, such as `base64 -d > f` and then `sh f`.
+- A faster scan, so that larger skills are read in full instead of being asked about each time.
 - Concealment phrases in Portuguese, Spanish, French and German, each with its own patterns rather than translations.
 
 ## The site sees what the plugin sees
@@ -51,6 +53,7 @@ Ways a skill can still reach Claude without the prompt, most of them listed in [
 Not yet planned. Each one starts as a short study.
 
 - The site reads a whole marketplace from GitHub and shows the result per plugin and per skill.
+- Skills managed by an organisation: where they live on disk, so they can be reviewed too.
 - A similar guard for MCP servers: what can be checked before a server starts, and before its first tool call.
 
 ## Non-goals
