@@ -9,7 +9,7 @@ Full documentation, screenshots and limits: [github.com/fredfrazao/claude-skill-
 In Claude Code, add the marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.2
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.3
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -20,7 +20,7 @@ Restart Claude Code so the hooks load.
 - `hooks/hooks.json`: the hook entries Claude Code registers when the plugin is enabled.
 - `review_skill_before_use.py`: asks before a skill loads, and blocks the commands an unreviewed skill runs while loading.
 - `check_skill_concealment.py`: warns when a skill asks Claude to hide what it read, ran or found.
-- `.claude-plugin/plugin.json` and `.claude-plugin/icon.png`: the manifest and the icon.
+- `.claude-plugin/`: the manifest and the icon.
 
 Both scripts use the Python standard library only (3.9 or newer). They run with `python3` and install nothing.
 

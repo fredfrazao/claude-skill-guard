@@ -2,6 +2,10 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.7.3 (2026-12-09)
+
+- The plugin's README names its manifest folder instead of the icon file. The directory's scan read an image name in the plugin's text as a file that something might run.
+
 ## 1.7.2 (2026-12-09)
 
 - **The plugin now lives in `plugin/`.** That folder holds only what runs: the hooks, the two scripts, a README, the licence and the icon. The tests and their fixtures stay outside it.

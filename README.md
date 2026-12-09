@@ -145,7 +145,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.2
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.3
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -161,7 +161,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.7.2/plugin/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.7.3/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
