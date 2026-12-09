@@ -7,7 +7,7 @@
     "name": "Frederico Frazão",
     "url": "https://github.com/fredfrazao"
   },
-  "homepage": "https://github.com/fredfrazao/claude-skill-guard",
+  "homepage": "https://skillguard.fredfrazao.com",
   "repository": "https://github.com/fredfrazao/claude-skill-guard",
   "license": "MIT",
   "keywords": ["security", "hooks", "skills", "plugins", "transparency"]
