@@ -791,7 +791,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
         if rel == "SKILL.md" and target.is_dir():
             text = _blank_name(text)
         if not _find_signals(text, shown, signals):
-            notes.append(f"{shown} (the check ran out of time in it)")
+            notes.append(f"{shown} and the files after it (the check ran out of time)")
             complete = False
             break
         for d in _DOMAIN.findall(text):
