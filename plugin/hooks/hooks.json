@@ -1,5 +1,5 @@
 {
-  "description": "Show what a skill does and ask before Claude loads it; block the commands an unreviewed skill runs while loading; warn when a skill asks Claude to hide things from the user",
+  "description": "Show what a skill does and ask before Claude loads it, also when you type /skill yourself; block the commands an unreviewed skill runs while loading; warn when a skill asks Claude to hide things from the user",
   "hooks": {
     "PreToolUse": [
       {
@@ -50,6 +50,15 @@
               "${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py"
             ],
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
+            ],
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       }

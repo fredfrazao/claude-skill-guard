@@ -6,8 +6,9 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
 - Only common invisible characters are taken out before matching (zero-width ones, U+2060, U+FEFF). Others, such as tag characters or a soft hyphen, can still break a phrase.
-- The concealment warning runs after the skill is loaded. It warns you and Claude; it does not stop the skill.
-- The prompt only covers the Skill tool. A skill you type yourself (`/skill`) gets the warning and no prompt; its load commands still need a version you allowed, and the hooks in its frontmatter are not checked.
+- The concealment warning runs after the skill is loaded and does not stop it. The phrases are already in the summary you see before it loads, on both paths.
+- A skill you type yourself (`/skill`) has no prompt in Claude Code. It is stopped once with the summary, and typing it again within 10 minutes in the same session is your yes.
+- So a typed skill you have not allowed always stops in `claude -p`, where each run is a new session.
 - Claude can still open a skill's files with `Read`: the hook stops the skill loading, not its files being read.
 - `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
 
@@ -81,7 +82,7 @@ The summary is a text match, not a review:
 
 ## Other cases
 
-- A skill with `disable-model-invocation: true` cannot go through the prompt. Its load commands run only from a trusted path, or once another skill of its plugin was allowed.
+- A skill with `disable-model-invocation: true` cannot go through the prompt, because Claude cannot call it. You allow it by typing it twice.
 - A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
 - Opening a skill folder in Finder can add a `.DS_Store` file, which changes the SHA-256 too.
 - With `onFailure: "block"`, a missing `python3` blocks the Skill tool and every load command until it is fixed.

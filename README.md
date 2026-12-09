@@ -81,6 +81,15 @@ The allowed versions, and what each one could do, are kept in `~/.claude/skill-g
 
 The prompt still shows in auto mode. In a non-interactive run (`claude -p`) nobody can answer it, so Claude Code denies the call, and Claude gets the summary as the reason.
 
+### When you type `/skill` yourself
+
+A skill you start with `/skill` or `/plugin:skill` never reaches the Skill tool, and Claude Code has no prompt for it. So the same script runs on `UserPromptExpansion` and, for a version you have not allowed, stops the command once and shows the same summary.
+
+- Type the command again within 10 minutes, in the same session, to allow that version and run it. If the skill changed in between, you see the new summary instead.
+- A version you allowed before, from either path, runs straight away.
+- A skill that Claude may not call (`disable-model-invocation: true`) can only be allowed this way.
+- In a non-interactive run (`claude -p`), each run is a new session, so a typed skill you have not allowed is always stopped.
+
 ## Block commands at load
 
 A skill's `SKILL.md` can contain `` !`cmd` ``: Claude Code runs that command while the skill loads and puts its output in the skill. These commands do not go through `PreToolUse`, so the prompt above does not cover them.
@@ -93,7 +102,7 @@ The same script also runs on `PreSkillShellCommand` and lets a command run only 
 
 Otherwise the command does not run. The skill still loads, and Claude reads `[not run: blocked by hook: …]` with the reason in place of the output.
 
-- Ask Claude to use the skill and allow it in the prompt: from then on its commands run, also when you type `/skill`.
+- Allow the skill in the prompt, or by typing `/skill` twice: from then on its commands run, on either path.
 - If the check fails or times out, the command does not run (`onFailure: "block"`).
 - If the skill's files cannot be found, its commands do not run.
 - Built-in commands such as `/security-review` are left alone.
@@ -145,7 +154,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.3
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.8.0
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -161,7 +170,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.7.3/plugin/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.8.0/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -194,7 +203,9 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
        "UserPromptExpansion": [
          {
            "hooks": [
-             { "type": "command", "command": "python3 ~/.claude/hooks/check_skill_concealment.py", "timeout": 10 }
+             { "type": "command", "command": "python3 ~/.claude/hooks/check_skill_concealment.py", "timeout": 10 },
+             { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 15,
+               "onFailure": "block" }
            ]
          }
        ],
@@ -211,7 +222,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    }
    ```
 
-   - Without the `UserPromptExpansion` entry, skills you start yourself with `/` are not checked for concealment phrases.
+   - Without the `UserPromptExpansion` entries, skills you start yourself with `/` are neither reviewed nor checked for concealment phrases.
    - Without the `PreToolUse` entry you only get the warnings, never the prompt.
    - Without `review_skill_before_use.py` in `PostToolUse`, it asks every time.
    - Without the `PreSkillShellCommand` entry, commands a skill runs while loading are not checked. It needs Claude Code 2.1.332 or newer; older versions ignore it.

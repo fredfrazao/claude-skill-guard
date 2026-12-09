@@ -9,7 +9,7 @@ Full documentation, screenshots and limits: [github.com/fredfrazao/claude-skill-
 In Claude Code, add the marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.7.3
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.8.0
 /plugin install skill-guard@fredfrazao
 ```
 
