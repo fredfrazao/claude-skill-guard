@@ -2,7 +2,7 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
-## 1.8.0 (2026-12-10)
+## 1.8.0 (2026-12-09)
 
 - **New: a skill you type yourself (`/skill`) is reviewed too.** Claude Code has no prompt on that path, so a version you have not allowed is stopped once with the same summary. Typing the command again within 10 minutes, in the same session, allows that version and runs it.
 - A skill that Claude may not call (`disable-model-invocation: true`) can now be allowed, by typing it twice.
