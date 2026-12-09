@@ -2,7 +2,7 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
-## 1.9.0 (2026-12-11)
+## 1.9.0 (2026-12-09)
 
 - **New: Claude reading a skill's files asks first.** Before `Read` or `Grep` on a file of a skill you have not allowed, you are asked, because its text would reach Claude without the review.
 - It covers your skills and commands, the project's, synced skills and installed plugins, whatever the letter case or symlinks in the path. A `Grep` on a folder that holds skills asks too. An allowed version or a trusted path is read without asking.
