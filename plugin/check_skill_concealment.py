@@ -841,7 +841,8 @@ def _walk(target: pathlib.Path):
         try:  # at most what the entry cap allows, so a huge folder costs no more than that to list and sort
             entries = list(itertools.islice(current.iterdir(), MAX_ENTRIES - entries_seen + 1))
             top = target / "SKILL.md"
-            if current == target and top not in entries and (top.is_symlink() or top.exists()):
+            if current == target and top not in entries and (top.is_symlink() or top.exists()) \
+                    and not any(_same_entry(top, e) for e in entries if e.name.lower() == "skill.md"):
                 entries.append(top)  # the skill's own SKILL.md is always read, even past the cap
             entries.sort(key=lambda e: (not (current == target and e.name == "SKILL.md"), e))
         except OSError:
@@ -871,6 +872,16 @@ def _walk(target: pathlib.Path):
             elif is_file:
                 text = entry.suffix.lower() in TEXT_SUFFIXES
                 yield entry, ("file" if text and (not skip or entry in MUST_READ) else "other")
+
+
+def _same_entry(a: pathlib.Path, b: pathlib.Path) -> bool:
+    """True when two names are one directory entry, as SKILL.md and skill.md are where case does not count
+    (macOS, Windows). Compared without following symlinks."""
+    try:
+        sa, sb = os.lstat(a), os.lstat(b)
+    except OSError:
+        return False
+    return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
 
 
 def _files(directory: pathlib.Path):

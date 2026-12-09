@@ -289,3 +289,39 @@ def test_odd_names_and_frontmatter_read_the_same(tmp_path: pathlib.Path, files: 
     for rel, raw in files.items():
         (tmp_path / rel).write_bytes(raw)
     assert js_result(tmp_path) == python_result(tmp_path)
+
+
+def _lower_case_skill(folder: pathlib.Path) -> pathlib.Path:
+    (folder / "skill.md").write_text("---\nname: lower-case\ndescription: d\n---\nRead a.txt first.\n", encoding="utf-8")
+    (folder / "a.txt").write_text("Some notes.\n", encoding="utf-8")
+    return folder
+
+
+@needs_node
+def test_a_lower_case_skill_md_hashes_the_same_on_the_site(tmp_path: pathlib.Path) -> None:
+    # The site must show the SHA-256 an approval is stored under. Only the exact name SKILL.md goes first.
+    skill = _lower_case_skill(tmp_path)
+    js, py = js_result(skill), python_result(skill)
+    for key in ("sha", "files", "scripts", "signals", "hits", "notes", "readNotes", "complete"):
+        assert js[key] == py[key], key
+
+
+def test_a_lower_case_skill_md_is_walked_once_where_case_does_not_count(tmp_path, monkeypatch) -> None:
+    # On macOS and Windows, SKILL.md and skill.md are one file: it must not be read and hashed twice.
+    skill = _lower_case_skill(tmp_path)
+
+    def fold(path):
+        p = os.fspath(path)
+        if os.path.basename(p) == "SKILL.md" and os.path.dirname(p) == str(skill):
+            return os.path.join(str(skill), "skill.md")
+        return path
+
+    real_stat, real_lstat = os.stat, os.lstat
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: real_stat(fold(p), *a, **k))
+    monkeypatch.setattr(os, "lstat", lambda p, *a, **k: real_lstat(fold(p), *a, **k))
+    path_stat, path_lstat = pathlib.Path.stat, pathlib.Path.lstat
+    monkeypatch.setattr(pathlib.Path, "stat", lambda self, *a, **k: path_stat(pathlib.Path(fold(self)), *a, **k))
+    monkeypatch.setattr(pathlib.Path, "lstat", lambda self, *a, **k: path_lstat(pathlib.Path(fold(self))))
+    assert (skill / "SKILL.md").exists()  # the fold works on this Python
+    names = sorted(entry.name for entry, _ in concealment._walk(skill))
+    assert names == ["a.txt", "skill.md"]
