@@ -2,7 +2,7 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
-## 1.7.1 (2026-12-08)
+## 1.7.1 (2026-12-09)
 
 - **Fix: a change to a plugin's marketplace entry asks again.** The entry can add commands and set their allowed tools from outside the plugin folder, and it was not in the SHA-256. Plugin skills from a marketplace are asked about once more.
 - **Fix: one dense file can no longer hold the review past its time.** The checks now stop inside a file when time runs out, and that version is asked about each time.
