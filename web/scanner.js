@@ -23,6 +23,7 @@
   var PHRASES_CODE = rx(P.phrasesCode, "g");
   var NEGATED = rx(P.negated);
   var NOISE = rx(P.noise, "g");
+  var HIDDEN_ASTRAL = rx(P.hiddenAstral, "g");
   var SIGNALS = P.signals.map(function (s) { return { label: s.label, re: rx(s) }; });
   var DOMAIN = rx(P.domain, "g");
   var FIELD_KEY = new RegExp("^(?:" + P.fieldKey.source + ")", P.fieldKey.flags);  // Python re.match
@@ -310,7 +311,12 @@
   // Python counts characters where JavaScript counts UTF-16 units, so an emoji would take two places in a
   // bounded gap such as {0,300}. Each one is read as U+FFFF, which no pattern names and which, like an emoji,
   // is not a letter, a space or a line break. Only file:line and ASCII text come out of these searches.
-  function codePoints(text) { return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "\uFFFF"); }
+  // One unit per code point, as Python counts. The characters "hides content" flags outside the BMP become
+  // U+2064, which it also flags, so they are still found and on the right line.
+  function codePoints(text) {
+    return text.replace(HIDDEN_ASTRAL, function (m) { return "\u2064".repeat(m.length / 2); })
+      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "\uFFFF");
+  }
 
   function concealment(files) {  // scan()
     var hits = [], notes = [], count = 0, total = 0;

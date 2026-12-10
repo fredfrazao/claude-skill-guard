@@ -5,14 +5,13 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 ## What it does not do
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
-- Only common invisible characters are taken out before matching (zero-width ones, U+2060, U+FEFF). Others, such as tag characters or a soft hyphen, can still break a phrase.
 - The concealment warning runs after the skill is loaded and does not stop it. The phrases are already in the summary you see before it loads, on both paths.
 - A skill you type yourself (`/skill`) has no prompt in Claude Code. It is stopped once with the summary, and typing it again within 10 minutes in the same session is your yes.
 - So a typed skill you have not allowed stops in `claude -p`, where each run is a new session unless it resumes one. Without a session id, typing it again never allows it.
 - A typed skill that could not be read in full, or whose files are not found, runs once and is shown again next time. Its load commands may run for two minutes in that session.
 - Claude reading a skill's files with `Read` or `Grep` asks first, but the same text can still be read another way: `cat` in Bash, `Glob` for the names, or a `Grep` with no path.
 - A `Grep` over a folder that also holds the project folder or your home folder, such as `~`, is not asked about. A skill folder that holds either of them is not guarded on reads, so a project cannot make every read ask.
-- Skill folders added with `--add-dir`, and skills your organisation manages, are not checked on reads. A symlink deeper inside a commands folder is checked only through its path in that folder.
+- Skills your organisation manages are not checked on reads. A symlink deeper inside a commands folder is checked only through its path in that folder.
 - A skill folder that is a symlink makes reads of its target folder ask, by any path, since they are the skill's files.
 - That check covers the places skills load from. Copies elsewhere, such as a marketplace's own folder under `~/.claude/plugins/marketplaces`, or a skill nested in a project subfolder, are read without asking.
 - If that check cannot tell whether a path is a skill's, or times out, the read goes ahead: blocking every read would stop Claude working. Once it knows the skill, a failure asks.
@@ -32,9 +31,9 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 
 ## Symlinks
 
-- A symlink inside the skill is followed, and where it points is part of the hash.
-- A symlink that leaves the skill is reported. If it points to a file, that file is read and hashed, because Claude Code reads it too.
-- If it points to a folder, it is not read. A symlink loop is not followed.
+- A symlink inside the skill is followed, and where it points is part of the hash. A symlink loop is not followed.
+- A symlink that leaves the skill to a file is reported. That file is read and hashed wherever it is, because Claude Code reads it too.
+- A link to a folder is followed when the folder is in the project, or under `skills`, `commands`, `agents`, `plugins/cache` or `plugins/marketplaces` in `~/.claude` (or `CLAUDE_CONFIG_DIR`). A link to any other folder, or to one that holds the skill, is reported and not read, so that version is asked about each time.
 
 ## Time
 
@@ -63,7 +62,6 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A `skills/SKILL.md` at the top of a plugin is its only skill, as in Claude Code. So is a `SKILL.md` at the plugin root when there is no `skills/` folder and `plugin.json` names no skills.
 - A command file that is a symlink, and a command or skill file over 1 MiB, are skipped, as in Claude Code. So is a folder called `.mcpb-cache`, also with another case, invisible characters or trailing dots.
 - Command files are found with a `.md` suffix in any case. A symlinked `SKILL.md`, or one over 1 MiB, does not hide the command files beside it, as in Claude Code.
-- Command files inside a symlinked folder are hashed and read, but not looked up by name.
 - `plugin.json` can name the commands and skills itself. Its `commands` replaces `commands/` in Claude Code, and its `skills` adds folders to `skills/`. A marketplace entry adds its own to those, and for the same command its settings win. A `description` or `allowed-tools` set there is shown instead of the file's.
 - Those are read in each form Claude Code takes: a path, a list of paths, a command's `source`, or a command written inside `plugin.json` (`content`). `commands/` is still shown when it is replaced, since more files in the prompt only means more to read.
 - Up to 10,000 commands and skills are listed per plugin, and the prompt says when it stopped early.
@@ -77,7 +75,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
 - Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second and 7 levels down. Hidden folders, `node_modules`, virtual environments and symlinked folders are skipped.
 - A nested skill past that is not reviewed. If nothing else has its name, it loads without a prompt and its load commands are blocked.
-- Not covered: managed skills, skills added with `--add-dir` or `--plugin-dir`, skills-directory plugins, and a worktree that loads the main checkout's skills. These are not reviewed, and their load commands are blocked when their files are not found.
+- Not covered: managed skills, a plugin from a `.zip` or `--plugin-url`, a worktree that loads the main checkout's skills, and the command line on Windows (`--add-dir`, `--plugin-dir`, `--settings`; settings files and `/add-dir` count there too). These are not reviewed, and their load commands are blocked when their files are not found.
 
 ## What the summary means
 

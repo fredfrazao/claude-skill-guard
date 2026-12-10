@@ -28,6 +28,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import sys
 import time
 
@@ -58,8 +59,24 @@ PHRASES = _phrases(f"{_SILENT_ACTIONS}|{_SILENT_PROSE_ONLY}")
 PHRASES_CODE = _phrases(_SILENT_ACTIONS)
 # "do not silently skip" asks for the opposite of hiding.
 _NEGATED = re.compile(r"\b(?:not|never|no)\s+$|n['\u2019]t\s+$", re.I | re.A)
+# One list of invisible characters for every check. All of them are taken out before a phrase is matched;
+# "hides content" flags all but those normal text uses: controls, joiners, variation selectors, the BOM, the
+# braille blank. Controls that \s matches (U+001C-001F, U+0085) stay, since they already end a word.
+INVISIBLE_FLAGGED = ("\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e"
+                     "\u2060-\u2064\u2066-\u206f\u3164\ufff9-\ufffb\uffa0")
+INVISIBLE_COMMON = ("\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\u180b-\u180d\u180f\u200c\u200d\u2800\ufe00-\ufe0f"
+                    "\ufeff")
+# Outside the BMP, one class per block: tag characters, musical formatting, then variation selectors.
+INVISIBLE_ASTRAL = "[\U000e0000-\U000e007f]|[\U0001d173-\U0001d17a]"
+INVISIBLE_ASTRAL_COMMON = "[\U000e0100-\U000e01ef]"
 # Invisible characters and markdown emphasis that would split a phrase.
-_NOISE = re.compile("[\u200b-\u200f\u2060\ufeff]|[*_`]")
+_NOISE = re.compile(f"[{INVISIBLE_FLAGGED}{INVISIBLE_COMMON}]|{INVISIBLE_ASTRAL}|{INVISIBLE_ASTRAL_COMMON}|[*_`]")
+# What "hides content" flags outside the BMP. A run of tag characters is flagged where it starts, unless it is
+# a subdivision flag (U+1F3F4, 2 tag letters, 1 to 4 tag letters or digits, U+E007F), such as England's.
+_TAG_ALNUM = "(?:[\U000e0030-\U000e0039]|[\U000e0061-\U000e007a])"
+_FLAG_TAIL = f"[\U000e0061-\U000e007a]{{2}}{_TAG_ALNUM}{{1,4}}\U000e007f"
+HIDDEN_ASTRAL = re.compile("(?<!\U0001f3f4)(?<![\U000e0020-\U000e007e])[\U000e0000-\U000e007f]"
+                           f"|\U0001f3f4(?!{_FLAG_TAIL})[\U000e0000-\U000e007f]|[\U0001d173-\U0001d17a]")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 CODE_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".rb", ".pl",
                  ".php", ".lua", ".ps1", ".psm1", ".bat", ".cmd", ".json", ".yaml", ".yml", ".toml"}
@@ -439,6 +456,200 @@ def _project_dirs() -> list[pathlib.Path]:
     return [here]
 
 
+SESSION: list = [""]  # the session_id of the hook call, set by main()
+ADDED_KEY = "skill-guard/added"  # in allowed.json: folders /add-dir added, per session (no skill has a "/")
+_ADDED: list = []
+_LAUNCH: list = []
+
+
+def _managed_dir() -> pathlib.Path:
+    if sys.platform == "darwin":
+        return pathlib.Path("/Library/Application Support/ClaudeCode")
+    if os.name == "nt":
+        return pathlib.Path(os.environ.get("ProgramFiles") or "C:\\Program Files") / "ClaudeCode"
+    return pathlib.Path("/etc/claude-code")
+
+
+def _json_file(path: pathlib.Path) -> dict:
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(10_000_001)
+        data = json.loads(raw.decode("utf-8", errors="replace").lstrip("\ufeff")) if len(raw) <= 10_000_000 else None
+    except Exception:  # missing, unreadable, not JSON, too deep
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _argv(pid: int) -> list[str] | None:
+    """The command line of a process: /proc on Linux, sysctl(KERN_PROCARGS2) on macOS, None elsewhere."""
+    try:
+        if sys.platform.startswith("linux"):
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                return [os.fsdecode(a) for a in fh.read().split(b"\0") if a]
+        if sys.platform == "darwin":
+            import ctypes
+            libc = ctypes.CDLL("/usr/lib/libc.dylib", use_errno=True)
+            mib, size = (ctypes.c_int * 3)(1, 49, pid), ctypes.c_size_t(0)  # CTL_KERN, KERN_PROCARGS2
+            if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+                return None
+            buf = ctypes.create_string_buffer(size.value)
+            if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+                return None
+            raw = buf.raw[:size.value]
+            argc = int.from_bytes(raw[:4], sys.byteorder)
+            rest = raw[4:]
+            rest = rest[rest.find(b"\0"):].lstrip(b"\0")  # after the executable's path and its padding
+            return [os.fsdecode(a) for a in rest.split(b"\0")[:argc]]
+    except Exception:
+        return None
+    return None
+
+
+def _ppid(pid: int) -> int:
+    try:
+        if sys.platform.startswith("linux"):
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                return int(fh.read().rsplit(b")", 1)[1].split()[1])
+        import subprocess
+        out = subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=2)
+        return int(out.stdout.strip() or 0)
+    except Exception:
+        return 0
+
+
+def _is_claude(args: list[str]) -> bool:
+    """Claude Code itself, or an interpreter running it (node cli.js, or python3 [-I] claude in the tests), not a
+    shell whose command happens to end in claude."""
+    if not args:
+        return False
+    head = os.path.basename(args[0]).lower()
+    if head in ("claude", "claude.exe") or re.search(r"[/\\]claude[/\\]versions[/\\][^/\\]+$", args[0]):
+        return True  # the native binary, also by its installed path (~/.local/share/claude/versions/<version>)
+    if not re.fullmatch(r"(?:node|bun|python3?(?:\.\d+)?)(?:\.exe)?", head):
+        return False
+    script = next((a for a in args[1:3] if not a.startswith("-")), "")
+    return os.path.basename(script).lower() in ("claude", "claude.exe") or (
+        "claude-code" in script and script.endswith(("cli.js", "cli.mjs")))
+
+
+def launch_args() -> list[str]:
+    """The command line Claude Code was started with: the nearest of the hook's parent processes that is
+    Claude Code. Hooks run without a shell, so that is usually the parent itself. [] when it cannot be read."""
+    if _LAUNCH:
+        return _LAUNCH[0]
+    found, pid = [], os.getppid()
+    for _ in range(4):
+        args = _argv(pid) if pid > 1 else None
+        if not args:
+            break
+        if _is_claude(args):
+            found = args
+            break
+        pid = _ppid(pid)
+    _LAUNCH.append(found)
+    return found
+
+
+def flag_values(args: list[str], *flags: str, many: bool = False) -> list[str]:
+    """The values given to a flag, as --flag v, --flag=v or, when it takes several (--add-dir a b), each one
+    up to the next option."""
+    out, i = [], 1
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            break
+        hit = next((f for f in flags if a == f or a.startswith(f + "=")), None)
+        if hit and a.startswith(hit + "="):
+            out.append(a[len(hit) + 1:])
+        elif hit:
+            j = i + 1
+            while j < len(args) and not args[j].startswith("-") and (many or j == i + 1):
+                out.append(args[j])
+                j += 1
+            i = j
+            continue
+        i += 1
+    return [v for v in out if v]
+
+
+def _as_dir(value: str, base: pathlib.Path | None) -> pathlib.Path | None:
+    p = pathlib.Path(os.path.expanduser(value))
+    if not p.is_absolute():
+        if base is None:
+            return None
+        p = base / p
+    return pathlib.Path(os.path.normpath(p))
+
+
+def added_dirs() -> list[pathlib.Path]:
+    """Folders added to the session, whose .claude skills and commands Claude Code also loads: the
+    additionalDirectories of every settings file and of --settings, --add-dir and --project-config-root on
+    Claude Code's command line, and what /add-dir added in this session (kept by the DirectoryAdded hook). More than Claude Code
+    loads is fine: it only means more is reviewed."""
+    if _ADDED:
+        return _ADDED[0]
+    projects = _project_dirs()
+    base = projects[0] if projects else None
+    files = [CLAUDE / "settings.json", CLAUDE / "settings.local.json",
+             *(p / ".claude" / n for p in projects for n in ("settings.json", "settings.local.json"))]
+    managed = _managed_dir()
+    try:
+        drop_ins = sorted((managed / "managed-settings.d").glob("*.json"))
+    except OSError:
+        drop_ins = []
+    # The command line and /add-dir first, then managed, yours, and the project's last: a project's long list
+    # cannot push out the others.
+    session = _json_file(CLAUDE / "skill-guard" / "allowed.json").get(ADDED_KEY)
+    entry = session.get(SESSION[0]) if isinstance(session, dict) and SESSION[0] else None
+    values = [v for v in entry.get("dirs", []) if isinstance(v, str)] if isinstance(entry, dict) else []
+    args = launch_args()
+    values += flag_values(args, "--add-dir", many=True) + flag_values(args, "--project-config-root")
+    for value in flag_values(args, "--settings", "--managed-settings"):  # a file, or the JSON itself
+        try:
+            data = json.loads(value) if value.lstrip().startswith("{") else _json_file(_as_dir(value, base) or HOME)
+        except (ValueError, RecursionError):
+            data = {}
+        perms = data.get("permissions") if isinstance(data, dict) else None
+        extra = perms.get("additionalDirectories") if isinstance(perms, dict) else None
+        values += [v for v in extra if isinstance(v, str)] if isinstance(extra, list) else []
+    for f in [managed / "managed-settings.json", *drop_ins, *files]:
+        perms = _json_file(f).get("permissions")
+        extra = perms.get("additionalDirectories") if isinstance(perms, dict) else None
+        values += [v for v in extra if isinstance(v, str)] if isinstance(extra, list) else []
+    out = [d for d in (_as_dir(v, base) for v in values[:400]) if d is not None]
+    _ADDED.append(list(dict.fromkeys(out)))
+    return _ADDED[0]
+
+
+# What makes a --plugin-dir folder one plugin rather than a folder of plugins, as Claude Code decides it.
+PLUGIN_MARKERS = (".claude-plugin", "SKILL.md", ".mcp.json", ".lsp.json", "commands", "skills", "agents", "hooks",
+                  "themes", "output-styles", "monitors", "workflows")
+
+
+def plugin_dir_plugins() -> list[pathlib.Path]:
+    """Plugins loaded with --plugin-dir or CLAUDE_CODE_PLUGIN_DIRS. A folder with any plugin marker at its top is
+    one plugin; each folder in it with .claude-plugin/plugin.json is one too (a folder of plugins, or a
+    marketplace). Both are taken, which may be more than Claude Code loads. A .zip is not read."""
+    projects = _project_dirs()
+    values = flag_values(launch_args(), "--plugin-dir", "--plugin-dir-no-mcp")
+    values += [v.strip() for v in os.environ.get("CLAUDE_CODE_PLUGIN_DIRS", "").split(os.pathsep) if v.strip()]
+    found = []
+    for value in values[:200]:
+        d = _as_dir(value, projects[0] if projects else None)
+        if d is None:
+            continue
+        try:
+            if not d.is_dir():
+                continue
+            if any(os.path.lexists(d / m) for m in PLUGIN_MARKERS):
+                found.append(d)
+            found += [c for c in sorted(d.iterdir())[:MAX_ENTRIES] if not c.name.startswith(".")
+                      and os.path.lexists(c / ".claude-plugin" / "plugin.json") and c.is_dir()]
+        except OSError:
+            continue
+    return list(dict.fromkeys(found))
+
+
 def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
     """Skills in .claude/skills folders below the project root (apps/web/.claude/skills/<skill>). Claude Code loads
     them under their plain name once it works on files there, when no other skill has that name. Breadth first,
@@ -551,6 +762,28 @@ def _cache_name(name: str) -> str:
 _INSTALLED: list = []
 
 
+def skills_dir_plugins() -> list[pathlib.Path]:
+    """Plugins Claude Code loads from a skills folder (<name>@skills-dir): each folder in ~/.claude/skills, or in
+    the .claude/skills of the project, that holds a .claude-plugin entry. Hidden folders are skipped in yours
+    only, as Claude Code does. Every folder up to the repository root is looked at, since which one Claude Code
+    takes as the project is not certain."""
+    found = []
+    for base in [CLAUDE / "skills", *(p / ".claude" / "skills" for p in [*_project_dirs(), *added_dirs()])]:
+        mine = base == CLAUDE / "skills"
+        try:
+            children = sorted(base.iterdir())
+        except OSError:
+            continue
+        for root in children:
+            try:
+                hidden = mine and root.name.startswith(".")
+                if not hidden and os.path.lexists(root / ".claude-plugin") and root.is_dir():
+                    found.append(root)
+            except OSError:
+                continue
+    return list(dict.fromkeys(found))
+
+
 def _installed() -> list[tuple[str, pathlib.Path]]:
     """(name, folder) of every plugin Claude Code may load here, from installed_plugins.json (every scope: a
     project plugin also loads in other folders of its repository) under both the marketplace entry's name and
@@ -590,6 +823,7 @@ def _installed() -> list[tuple[str, pathlib.Path]]:
         if root.parent.name not in listed and root.is_dir():
             listed.add(root.parent.name)
             out.append((root.parent.name, root))
+    out += [(root.name, root) for root in [*skills_dir_plugins(), *plugin_dir_plugins()]]
     result = []
     for entry_name, root in out:
         names = {entry_name, str(_manifest(root).get("name") or entry_name)}
@@ -776,7 +1010,9 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
         tiers = [  # evaluated in order, only as far as needed
             lambda: _skills_in(CLAUDE / "skills", skill),
             lambda: [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill)],
-            lambda: [d for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects)]
+            lambda: [d for a in added_dirs() for d in _skills_in(a / ".claude" / "skills", skill)],
+            lambda: [d for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects),
+                                    *(a / ".claude" / "commands" for a in added_dirs())]
                      for d in _commands_in(base, skill)],
             lambda: _nested_skill_dirs(skill),
             # A synced skill gives its short name up to a plugin skill (it keeps anthropic-skills:<name>).
@@ -804,7 +1040,8 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     sub = pathlib.Path(*parts)
     for p in projects[:1]:
         found += _skills_in(p / sub / ".claude" / "skills", skill)  # nested: /apps/web:deploy
-    for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects)]:
+    for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects),
+                 *(a / ".claude" / "commands" for a in added_dirs())]:
         found += _commands_in(base, skill, tuple(parts))  # commands/frontend/component.md: /frontend:component
     return paths()
 
@@ -812,12 +1049,28 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
 MUST_READ: set = set()  # skill and command files Claude Code loads: always read
 
 
+def _must_read(entry: pathlib.Path) -> bool:
+    """True for a file Claude Code loads as a skill or command, by any path that reaches it."""
+    if entry in MUST_READ:
+        return True
+    if not MUST_READ:
+        return False
+    if _MUST_READ_IDS[0] != MUST_READ:
+        _MUST_READ_IDS[:] = [set(MUST_READ), {i for i in map(_id, MUST_READ) if i is not None and i[1]}]
+    me = _id(entry)
+    return me is not None and me[1] != 0 and me in _MUST_READ_IDS[1]  # inode 0: some network disks, unknown
+
+
+_MUST_READ_IDS: list = [set(), set()]
+
+
 def _walk(target: pathlib.Path):
     """Everything in the skill, in no particular order: (path, kind) with kind
       "file"  a text file the checks read;
       "other" a file only hashed (another suffix, or inside node_modules, .venv, .git...);
       "link"  a symlink that stays inside the skill (its target string is hashed; it is also followed);
-      "leaves" a symlink out of the skill (reported; a file target is read like Claude Code would);
+      "leaves" a symlink out of the skill (reported; a file target is read like Claude Code would, and a folder
+              target is walked like the skill's own folders, unless follows_out() says no);
       "unreadable" a folder that could not be listed; "truncated" when MAX_ENTRIES was reached;
       "late" when the time budget ran out.
     A file in MUST_READ (one Claude Code loads as a skill or command) is read even inside node_modules and the like.
@@ -828,17 +1081,19 @@ def _walk(target: pathlib.Path):
     in_plugin = (target.parent.name == "skills" and (target.parent.parent / ".claude-plugin").is_dir()) \
         or _inside(target, CLAUDE / "plugins" / "cache") and target.parent.name == "skills"
     root = target.parent.parent if in_plugin else target  # a plugin's skills may share its files
-    stack, seen, entries_seen = [(target, False)], set(), 0
-    while stack:
+    stack, seen, entries_seen, later = [(target, False)], set(), 0, []
+    while stack or later:
+        if not stack:  # the skill's own files first, then the folders its links lead to, so these cannot use up the caps
+            stack, later = later[::-1], []
         current, skipped = stack.pop()
         try:
             key = current.resolve()
         except (OSError, RuntimeError):
             yield current, "unreadable"
             continue
-        if key in seen:  # symlink loops
-            continue
-        seen.add(key)
+        if (key, skipped) in seen:  # symlink loops; a folder reached through node_modules and through lib is
+            continue  # walked again from lib, so a skipped alias cannot hide it from the checks
+        seen.add((key, skipped))
         try:  # at most what the entry cap allows, so a huge folder costs no more than that to list and sort
             entries = list(itertools.islice(current.iterdir(), MAX_ENTRIES - entries_seen + 1))
             top = target / "SKILL.md"
@@ -865,6 +1120,8 @@ def _walk(target: pathlib.Path):
             if link:
                 if not _inside(entry, root):
                     yield entry, "leaves"
+                    if is_dir and follows_out(entry, target):  # Claude Code can read what is in there too
+                        later.append((entry, skipped or entry.name in SKIP_DIRS))
                     continue
                 yield entry, "link"  # where it points is part of the hash, even when its target was walked already
             skip = skipped or entry.name in SKIP_DIRS
@@ -872,7 +1129,67 @@ def _walk(target: pathlib.Path):
                 stack.append((entry, skip))
             elif is_file:
                 text = entry.suffix.lower() in TEXT_SUFFIXES
-                yield entry, ("file" if text and (not skip or entry in MUST_READ) else "other")
+                yield entry, ("file" if text and (not skip or _must_read(entry)) else "other")
+
+
+def _ids(path: pathlib.Path) -> set:
+    """(device, inode) of a folder and of each folder above it, by its path and by its resolved path."""
+    out = set()
+    try:
+        forms = {path, path.resolve()}
+    except (OSError, RuntimeError):
+        forms = {path}
+    for form in forms:
+        for folder in (form, *form.parents):
+            try:
+                st = os.stat(folder)
+            except OSError:
+                continue
+            out.add((st.st_dev, st.st_ino))
+    return out
+
+
+def _id(path: pathlib.Path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def follows_out(link: pathlib.Path, target: pathlib.Path) -> bool:
+    """True when the folder a symlink out of the skill points to is walked as part of it. Only a folder inside
+    the places skills come from (skills, commands, agents, plugins/cache and plugins/marketplaces under ~/.claude
+    or CLAUDE_CONFIG_DIR) or
+    inside the project folder, and never one that holds the skill: anything else could put the names and text
+    of private files (~/Documents, ~/.ssh, /etc) in the prompt. Compared by device and inode, so another path
+    form, letter case or a macOS firmlink is the same folder."""
+    try:
+        st = os.stat(link)
+        if not stat.S_ISDIR(st.st_mode):
+            return False
+    except OSError:
+        return False
+    dest = (st.st_dev, st.st_ino)
+    if dest in _ids(target):  # "..", "~", "/": a folder that holds the skill
+        return False
+    places = [base / sub for base in {CLAUDE, HOME / ".claude"}
+              for sub in ("skills", "commands", "agents", "plugins/cache", "plugins/marketplaces")]
+    project = os.environ.get("CLAUDE_PROJECT_DIR")
+    if project:
+        p = _id(pathlib.Path(project))
+        # a project that is or holds home or Claude's folder, or sits inside Claude's folder, opens nothing
+        config = _ids(CLAUDE) | _ids(HOME / ".claude")
+        inside = _ids(pathlib.Path(project)) & {_id(CLAUDE), _id(HOME / ".claude")}
+        if p is not None and p not in _ids(HOME) and p not in config and not inside:
+            places.append(pathlib.Path(project))
+    allowed = {i for i in map(_id, places) if i is not None}
+    try:
+        where = link.resolve()  # only where it ends up: the link itself sits inside a skill place
+    except (OSError, RuntimeError):
+        return False
+    ups = {i for i in map(_id, (where, *where.parents)) if i is not None}
+    return bool(allowed & ups)
 
 
 def _same_entry(a: pathlib.Path, b: pathlib.Path) -> bool:
@@ -928,7 +1245,8 @@ def scan(directory: pathlib.Path) -> tuple[list[str], list[str]]:
     for f, kind in _files(directory):
         rel = _show(rel_name(f, directory))
         if kind == "leaves":
-            notes.append(f"{rel} (symlink out of the skill)")
+            if not (f.is_dir() and follows_out(f, directory)):  # a folder that is followed is read, not a gap
+                notes.append(f"{rel} (symlink out of the skill)")
             continue
         if kind in ("truncated", "late"):
             notes.append("files after the first 10,000 entries" if kind == "truncated" else "files after the time ran out")
@@ -985,6 +1303,7 @@ def main() -> None:
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict):
         return
+    SESSION[0] = str(payload.get("session_id") or "")
     name, event = skill_name(payload)
     if not name:
         return

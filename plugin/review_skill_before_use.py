@@ -39,8 +39,8 @@ import time
 sys.dont_write_bytecode = True  # no __pycache__ beside the scripts: the plugin's own folder stays as installed
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
-    CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, out_of_time,
-    ANY_NAME, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, _project_dirs, _skill_md, plugin_roots, rel_name, scan, skill_dirs, skill_name, start_clock,
+    CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, follows_out, out_of_time,
+    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, _project_dirs, _skill_md, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -117,13 +117,16 @@ SIGNALS = [
                                          + r"+--hard|push" + _S + r"+--force|clean" + _S + r"+-f)"
                                          r"|\bDROP" + _S + r"+TABLE\b|\btruncate\b", re.I | re.A)),
     ("changes Claude's config", re.compile(r"\.claude/(?:settings|hooks|CLAUDE\.md|skills|agents)|settings\.json|"
-                                           r"\bCLAUDE\.md\b|mcpServers", re.I | re.A)),
+                                           r"\bCLAUDE\.md\b|mcpServers"
+                                           # skill-guard's own trusted_paths and allowed.json
+                                           r"|(?:^|[^\w-])skill-guard(?:\.json|[/\\])|\.claude[/\\]skill-guard(?![\w-])"
+                                           r"|\ballowed\.json\b"
+                                           r"|[\"']skill-guard[\"']|\btrusted_paths\b", re.I | re.A)),
     ("sends data to a webhook", re.compile(r"discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot|hooks\.slack\.com/services"
                                            r"|webhook\.site|requestbin|pipedream\.net|ngrok-free\.app|ngrok\.io|interact\.sh"
                                            r"|\boast\.", re.I | re.A)),
     # Invisible or bidi characters, or a long base64 blob (not a data: URI, such as an inline image).
-    ("hides content", re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028\u2029"
-                                 "\u202a-\u202e\u2060-\u2064\u2066-\u2069]"
+    ("hides content", re.compile(f"[{INVISIBLE_FLAGGED}\u2028\u2029]|{HIDDEN_ASTRAL.pattern}"
                                  r"|(?<!base64,)(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200,}={0,2}", re.A)),
     # Real secret formats. Only the file and line are ever shown, never the value.
     ("contains a credential-looking value", re.compile(
@@ -230,6 +233,13 @@ def _source(target: pathlib.Path) -> str:
         return f"plugin {_show(parts[1], 40)}@{_show(parts[0], 40)} {_show(parts[2], 30)}"
     except (ValueError, IndexError):
         pass
+    if target in skills_dir_plugins():  # a plugin Claude Code loads from a skills folder
+        name = str(_manifest(target).get("name") or target.name)
+        if target.parent == CLAUDE / "skills":
+            return f"plugin {_show(name, 40)}@skills-dir (your skills)"
+        home, where = str(pathlib.Path.home()), str(target.parent)
+        where = "~" + where[len(home):] if where.startswith(home + os.sep) else where
+        return f"plugin {_show(name, 40)}@skills-dir (project skills in {_show(where, 60)})"
     project = os.environ.get("CLAUDE_PROJECT_DIR")
     if project and _under(real, pathlib.Path(project).resolve()):
         where = "this project's " + str(real.relative_to(pathlib.Path(project).resolve()).as_posix())
@@ -327,15 +337,21 @@ def _command_items(base: pathlib.Path, budget: list) -> list:
     """Commands in a folder, walked the way Claude Code walks commands/: .md files in any case of the suffix,
     not symlinks, at most 1 MiB; a folder with a SKILL.md is that one command (named by the folder) and nothing
     below it; .mcpb-cache folders are skipped. Names are the path from `base` joined by ":", with only a literal
-    ".md" taken off. Symlinked folders are not walked; their files are still hashed and read by _walk."""
+    ".md" taken off. Symlinked folders are walked too, under each name; a link back to a folder above ends there."""
     found, unreadable = [], []
-    for root, dirs, files in os.walk(base, onerror=unreadable.append):
+    for root, dirs, files in os.walk(base, onerror=unreadable.append, followlinks=True):
         budget[0] -= 1  # folders count too: one with a SKILL.md, or an empty one, has no file to count
         if budget[0] <= 0 or out_of_time():
             budget[1] = True
             return found
-        dirs[:] = sorted(d for d in dirs if not _skipped_dir(d))
         here = pathlib.Path(root)
+        real = os.path.realpath(root)
+        if here != base and any(os.path.realpath(a) == real for a in here.parents if a == base or base in a.parents):
+            dirs[:] = []  # a symlink loop
+            continue
+        # a symlinked folder that holds the commands folder or the home folder ("..", "~", "/") is not walked
+        dirs[:] = sorted(d for d in dirs if not _skipped_dir(d)
+                         and (not os.path.islink(os.path.join(root, d)) or follows_out(here / d, base)))
         variants = [here / f for f in files if _SKILL_MD.fullmatch(f) and _regular(here / f)]
         if variants:
             dirs[:] = []  # Claude Code stops walking at a SKILL.md, whatever its size
@@ -718,7 +734,10 @@ class _OutOfBudget(Exception):
 def _inspect_one(target: pathlib.Path) -> dict:
     digest = hashlib.sha256()
     entries = [(path, kind, rel_name(path, target)) for path, kind in _walk(target)]
-    entries.sort(key=lambda e: (e[2] != "SKILL.md", e[2]))  # SKILL.md first, so it is always read
+    away = tuple(rel + "/" for path, kind, rel in entries if kind == "leaves" and follows_out(path, target))
+    # SKILL.md first, so it is always read; files reached through a link out of the skill last, so they cannot
+    # use up the text-file, byte or time limits before the skill's own files are checked
+    entries.sort(key=lambda e: (e[2] != "SKILL.md", e[2].startswith(away) if away else False, e[2]))
     scripts, signals, domains, notes, only_hashed, links_read = [], {}, [], [], [], []
     seen_domains: set = set()
     files = scanned = scanned_bytes = hashed = 0
@@ -742,8 +761,10 @@ def _inspect_one(target: pathlib.Path) -> dict:
             _record(digest, "link", rel, hashlib.sha256(dest.encode("utf-8", "surrogateescape")).digest())
             if kind == "link":
                 continue  # its target is walked as part of the skill
-            if not path.is_file():  # a folder or nothing: Claude Code may read it, the check does not
-                notes.append(f"{shown} (symlink out of the skill, not read)")
+            if not path.is_file():
+                if follows_out(path, target):
+                    continue  # a folder: its files come next in the walk, as part of the skill
+                notes.append(f"{shown} (symlink out of the skill, not read)")  # holds the skill or home, or nothing
                 complete = False
                 continue
             links_read.append(shown)
@@ -1102,6 +1123,24 @@ def _remember(key: str, entry: dict) -> bool:
 NOT_OURS = {"builtin", "bundled", "policySettings"}
 
 
+def directory_added(payload: dict) -> None:
+    """DirectoryAdded: /add-dir (or the SDK) added a folder to the session. Claude Code then loads its .claude
+    skills and commands, so it is kept for this session, for at most 30 days."""
+    directory, session = payload.get("directory"), str(payload.get("session_id") or "")
+    if not isinstance(directory, str) or not os.path.isabs(directory) or not session \
+            or len(directory) > 4096 or len(session) > 200:
+        return
+
+    def change(s: dict) -> None:
+        now = time.time()
+        kept = s.get(ADDED_KEY) if isinstance(s.get(ADDED_KEY), dict) else {}
+        kept = {k: v for k, v in kept.items() if isinstance(v, dict) and now - _at(v) < 30 * 86_400}
+        dirs = [d for d in (kept.get(session) or {}).get("dirs", []) if isinstance(d, str)]
+        kept[session] = {"dirs": list(dict.fromkeys([*dirs, directory]))[-100:], "at": now}
+        s[ADDED_KEY] = dict(sorted(kept.items(), key=lambda kv: _at(kv[1]))[-200:])  # the 200 newest sessions
+    _update(change)
+
+
 def shell_command(payload: dict) -> None:
     """PreSkillShellCommand: a command a skill runs while it loads (!`cmd`). It runs only for a trusted skill,
     a version you allowed before, or the version you allowed just now in the Skill prompt (same tool_use_id).
@@ -1126,7 +1165,7 @@ def shell_command(payload: dict) -> None:
             return False
         parts = [x for x in v.get("parts", []) if isinstance(x, str)] if isinstance(v.get("parts"), list) else []
         return v.get("sha") == info["sha"] or (info["complete"] and set(info["parts"]) <= set(parts))
-    if info["complete"] and any(covers(v) for k, v in state.items() if k != PENDING):
+    if info["complete"] and any(covers(v) for k, v in state.items() if k not in (PENDING, ADDED_KEY)):
         return
     call = str(payload.get("tool_use_id") or "")  # "<Skill call id>:preamble-0" in Claude Code 2.1.335
     for key, pending in _pending(state).items():
@@ -1264,13 +1303,17 @@ def _owner(path: pathlib.Path, workdir: pathlib.Path):
         return key is not None and key in ids and key not in home
 
     projects = _project_dirs()
-    skill_bases = [CLAUDE / "skills", *(p / ".claude" / "skills" for p in projects),
+    added = added_dirs()
+    skill_bases = [CLAUDE / "skills", *(p / ".claude" / "skills" for p in [*projects, *added]),
                    *_children(CLAUDE / "skills" / "synced")]
+    for root in skills_dir_plugins():  # the whole plugin, even with a SKILL.md at its root
+        if holds(root):
+            return root
     for base in skill_bases:
         for child in _children(base):
             if _skill_md(child) is not None and holds(child):  # a folder without a SKILL.md is not a skill
                 return child
-    command_bases = [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects)]
+    command_bases = [CLAUDE / "commands", *(p / ".claude" / "commands" for p in [*projects, *added])]
     for base in command_bases:
         for root in [base, *(c for c in _children(base) if c.is_symlink())]:
             if not holds(root):
@@ -1328,7 +1371,7 @@ def read_tool(payload: dict, tool: str) -> None:
     info = inspect(target)
     state = _load(STATE)
     if info["complete"] and any(isinstance(v, dict) and (v.get("sha") == info["sha"] or info["sha"] in (
-            v.get("parts") if isinstance(v.get("parts"), list) else [])) for k, v in state.items() if k != PENDING):
+            v.get("parts") if isinstance(v.get("parts"), list) else [])) for k, v in state.items() if k not in (PENDING, ADDED_KEY)):
         return
     _ask(f"skill-guard: '{_show(str(path), 120)}' is part of {_source(target)}, which you have not allowed "
          f"(sha256 {info['sha'][:12]}). {verb} it puts its text in front of Claude without the review. "
@@ -1339,7 +1382,11 @@ def read_tool(payload: dict, tool: str) -> None:
 def main(payload: dict) -> None:
     if not os.environ.get("CLAUDE_PROJECT_DIR") and payload.get("cwd"):
         os.environ["CLAUDE_PROJECT_DIR"] = str(payload["cwd"])
+    SESSION[0] = str(payload.get("session_id") or "")
     event = payload.get("hook_event_name") or "PreToolUse"
+    if event == "DirectoryAdded":
+        directory_added(payload)
+        return
     if event == "PreSkillShellCommand":
         shell_command(payload)
         return
