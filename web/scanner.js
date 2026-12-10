@@ -111,6 +111,16 @@
     return files.filter(function (f) { return accepts(f.path); });
   }
 
+  // The Python hooks prefer the canonical spelling, then choose a case variant by code point.
+  function rootSkillFile(files) {
+    var matches = files.filter(function (f) { return f.path.indexOf("/") < 0 && f.path.toLowerCase() === "skill.md"; });
+    matches.sort(function (a, b) {
+      var ac = a.path === "SKILL.md", bc = b.path === "SKILL.md";
+      return ac !== bc ? (ac ? -1 : 1) : byCodePoint(a.path, b.path);
+    });
+    return matches[0] || null;
+  }
+
   // _files() order: depth-first with a stack; each folder's entries sorted, files yielded as they come.
   function walkOrder(files) {
     // Object.create(null): a file or folder named "constructor" or "__proto__" is just a name here.
@@ -125,7 +135,7 @@
     while (stack.length) {
       var cur = stack.pop();
       var names = Object.keys(cur.dirs).concat(Object.keys(cur.files)).sort(byCodePoint);
-      if (cur === tree && cur.files["SKILL.md"] && !cur.dirs["SKILL.md"]) {  // the skill's own SKILL.md first
+      if (cur === tree && cur.files["SKILL.md"] && !cur.dirs["SKILL.md"]) {  // canonical skill file first
         names = ["SKILL.md"].concat(names.filter(function (n) { return n !== "SKILL.md"; }));
       }
       names.forEach(function (name) {
@@ -281,7 +291,7 @@
     return out;
   }
   function frontmatter(files) {
-    var md = files.find(function (f) { return f.path === "SKILL.md"; });
+    var md = rootSkillFile(files);
     if (!md) return {};
     var fields = fmFields(decodeKept(md.bytes.subarray(0, 65536)));
     var out = {};

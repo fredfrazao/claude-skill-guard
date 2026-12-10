@@ -692,9 +692,10 @@ def _skill_md(folder: pathlib.Path) -> pathlib.Path | None:
     try:
         if (folder / "SKILL.md").is_file():
             return folder / "SKILL.md"
-        for entry in folder.iterdir():
-            if entry.name.lower() == "skill.md" and entry.is_file():
-                return entry
+        variants = sorted((entry for entry in folder.iterdir()
+                           if entry.name.lower() == "skill.md" and entry.is_file()), key=lambda entry: entry.name)
+        if variants:
+            return variants[0]
     except OSError:
         pass
     return None

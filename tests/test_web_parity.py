@@ -26,7 +26,8 @@ needs_node = pytest.mark.skipif(not NODE and not os.environ.get("CI"), reason="n
 def python_result(skill: pathlib.Path) -> dict:
     info = review.inspect(skill)
     hits, notes = concealment.scan(skill)
-    fm = review._frontmatter(skill / "SKILL.md")
+    skill_md = concealment._skill_md(skill)
+    fm = review._frontmatter(skill_md) if skill_md else {}
     return {
         "sha": info["sha"], "files": info["files"], "scripts": info["scripts"],
         "signals": [list(kv) for kv in info["signals"].items()], "domains": info["domains"],
@@ -264,6 +265,23 @@ def test_a_bom_after_an_invalid_byte_reads_the_same() -> None:
     with tempfile.TemporaryDirectory() as d:
         (pathlib.Path(d) / "SKILL.md").write_bytes(raw)
         assert js_result(pathlib.Path(d))["signals"] == [list(kv) for kv in review.inspect(pathlib.Path(d))["signals"].items()]
+
+
+@needs_node
+def test_case_insensitive_skill_markdown_matches_python() -> None:
+    skill = FIXTURES / "lowercase-skill-md"
+    assert js_result(skill) == python_result(skill)
+
+
+@needs_node
+def test_uppercase_skill_markdown_wins_over_case_variants(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "SKILL.md").write_text("---\ndescription: canonical\n---\n", encoding="utf-8")
+    if (tmp_path / "skill.md").exists():
+        pytest.skip("filesystem is case-insensitive; cannot store case-only duplicate names")
+    (tmp_path / "skill.md").write_text("---\ndescription: fallback\n---\n", encoding="utf-8")
+    result = js_result(tmp_path)
+    assert result == python_result(tmp_path)
+    assert result["description"] == "canonical"
 
 
 @needs_node
