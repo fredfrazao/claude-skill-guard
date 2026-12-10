@@ -1,0 +1,79 @@
+name: release
+# Run by hand on main once the version's PR is merged: the version comes from plugin.json and
+# the notes from its CHANGELOG section. Only the owner can run it, and the release environment
+# asks for his approval before anything is published.
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  tests:
+    if: github.actor == 'fredfrazao' && github.triggering_actor == 'fredfrazao' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: tests
+    if: github.actor == 'fredfrazao' && github.triggering_actor == 'fredfrazao' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write  # the tag and the release
+      issues: write    # closing the milestone
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the version is ready
+        id: version
+        run: |
+          version="$(python3 tools/release_notes.py version)"
+          python3 tools/release_notes.py check "$version"
+          python3 tools/export_patterns.py
+          git diff --exit-code -- web/skill-guard-patterns.js || { echo "::error::web/skill-guard-patterns.js is out of date"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version is already released"; exit 1
+          fi
+          previous="$(git describe --tags --abbrev=0 --match 'v*')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
+      - name: Write the notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          python3 tools/release_notes.py notes "$VERSION" "$PREVIOUS" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Close the milestone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          number="$(gh api "repos/$GITHUB_REPOSITORY/milestones?state=open&per_page=100" \
+            --jq ".[] | select(.title == \"$VERSION\") | .number")"
+          if [ -z "$number" ]; then
+            echo "::notice::No open milestone $VERSION"; exit 0
+          fi
+          open="$(gh api "repos/$GITHUB_REPOSITORY/milestones/$number" --jq .open_issues)"
+          if [ "$open" != "0" ]; then
+            echo "::warning::Milestone $VERSION still has $open open issues or PRs, left open"; exit 0
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/milestones/$number" -f state=closed \
+            -f description="Released in https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" >/dev/null
+          echo "Closed milestone $VERSION"
