@@ -4,6 +4,8 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 
 ## 1.10.0 (2026-12-10)
 
+Skill Guard now reviews skills it used to miss: folders a skill links to, plugins placed in a skills folder, and skills in folders added to the session.
+
 - **New: a symlink to a folder in another place skills come from is read**, that is the project folder, or `skills`, `commands`, `agents`, `plugins/cache` or `plugins/marketplaces` in `~/.claude` (or `CLAUDE_CONFIG_DIR`). Its files are hashed, checked and shown after the skill's own, so a change there asks again.
 - A link to any other folder, such as `~/Documents`, `~/.ssh` or `/etc`, is still not read, and that version is asked about each time. A symlink to a single file is read as before, wherever it points.
 - Commands inside a symlinked folder of a plugin are found by their name too, with the same rule.
