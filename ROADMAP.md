@@ -16,14 +16,12 @@ This is a direction, not a commitment. If something here matters to you, or is m
 
 Ways a skill can still reach Claude without the prompt, most of them listed in [docs/limits.md](docs/limits.md).
 
-- A symlink that points outside the skill is followed and checked, within the same limits.
 - Skills that a git worktree loads from the main checkout are found and reviewed.
-- Plugins placed in `~/.claude/skills/` are reviewed as plugins, like the ones installed from a marketplace.
-- Reading the files of skills in folders added with `--add-dir`, in nested project folders or in managed settings asks too.
+- Reading the files of skills in nested project folders or in managed settings asks too.
 
 ## Better detection and reading
 
-- Text is normalised before matching (Unicode NFKC), with one list of invisible characters for every check.
+- Text is normalised before matching (Unicode NFKC).
 - Code saved to a file and run later in the same script, such as `base64 -d > f` and then `sh f`.
 - A faster scan, so that larger skills are read in full instead of being asked about each time.
 - Concealment phrases in Portuguese, Spanish, French and German, each with its own patterns rather than translations.

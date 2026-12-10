@@ -38,11 +38,11 @@ When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreT
   - deletes or overwrites;
   - changes Claude's config;
   - sends data to a webhook (Discord, Slack, Telegram, webhook.site, ngrok and similar);
-  - hides content: common invisible or bidirectional characters, or a long base64 blob not right after `base64,` (as in a `data:` URI);
+  - hides content: invisible or bidirectional characters (not the joiners, variation selectors and flags normal text uses), or a long base64 blob not right after `base64,` (as in a `data:` URI);
   - contains a credential-looking value (`AKIA…`, `ghp_…`, `sk-…`, `xoxb-…`, a private key). Only the file and line are shown, never the value;
 - **Domains:** the hosts in its URLs, IP addresses included;
 - **Asks to hide things:** the concealment phrases described below;
-- **Not read:** what it could not read in full, such as images and binaries (only hashed) or a symlink to a folder outside the skill.
+- **Not read:** what it could not read in full, such as images and binaries (only hashed) or a symlink to a folder outside the places skills come from and the project.
 
 You answer Yes or No:
 
@@ -164,7 +164,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.9.1
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.10.0
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -180,7 +180,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.9.1/plugin/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.10.0/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -233,6 +233,13 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
                "onFailure": "block" }
            ]
          }
+       ],
+       "DirectoryAdded": [
+         {
+           "hooks": [
+             { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 10 }
+           ]
+         }
        ]
      }
    }
@@ -242,6 +249,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    - Without the `PreToolUse` entry you only get the warnings, never the prompt.
    - Without the `Read|Grep` entry, Claude can read a skill's files before you allow it. It has no `onFailure`: if the check cannot tell whether a file is a skill's, the read goes ahead.
    - Without `review_skill_before_use.py` in `PostToolUse`, it asks every time.
+   - Without the `DirectoryAdded` entry, skills in a folder you add with `/add-dir` during a session are not reviewed. Folders added in settings or with `--add-dir` still are.
    - Without the `PreSkillShellCommand` entry, commands a skill runs while loading are not checked. It needs Claude Code 2.1.332 or newer; older versions ignore it.
    - Without `"onFailure": "block"`, a check that crashes or times out lets the skill or its command through. It needs Claude Code 2.1.295 or newer.
 
@@ -272,10 +280,10 @@ and what was found.
 
 ## Safety
 
-- The hooks only read the skill's own local files and make no network calls. Nothing in the skill is executed.
+- The hooks only read local files: the skill's own, the folders its symlinks point to inside the places skills come from, and the settings and command line that say which folders were added. They make no network calls, and nothing in the skill is executed.
 - The concealment hook never blocks. The review hook asks, and you decide.
 - If the review fails, it still asks, and a load command does not run. If it crashes or times out, `onFailure: "block"` stops the call.
-- The SHA-256 covers every file of the skill in full, so any change asks again. Where the checks stop early (very large skills, symlinks to folders, slow reads), that version is asked about each time.
+- The SHA-256 covers every file of the skill in full, so any change asks again. Where the checks stop early (very large skills, symlinks to folders elsewhere, slow reads), that version is asked about each time.
 - The only files written are in `~/.claude/skill-guard/`. `allowed.json` keeps, per allowed skill, the SHA-256, the date and what that version could do, never the text of a credential-looking value.
 - Skill names are checked before they are used in a path, so a crafted name cannot reach other folders.
 - Every file the plugin reads and writes is listed in [plugin/README.md](plugin/README.md).

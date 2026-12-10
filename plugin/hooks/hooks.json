@@ -1,5 +1,5 @@
 {
-  "description": "Show what a skill does and ask before Claude loads it, also when you type /skill yourself or Claude reads its files; block the commands an unreviewed skill runs while loading; warn when a skill asks Claude to hide things from the user",
+  "description": "Show what a skill does and ask before Claude loads it, also when you type /skill yourself, Claude reads its files, or it comes from a folder you added; block the commands an unreviewed skill runs while loading; warn when a skill asks Claude to hide things from the user",
   "hooks": {
     "PreToolUse": [
       {
@@ -88,6 +88,20 @@
             ],
             "timeout": 15,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "DirectoryAdded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
+            ],
+            "timeout": 10
           }
         ]
       }

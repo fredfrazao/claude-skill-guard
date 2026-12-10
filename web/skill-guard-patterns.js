@@ -15,7 +15,11 @@
     "flags": "i"
   },
   "noise": {
-    "source": "[\u200b-\u200f\u2060\ufeff]|[*_`]",
+    "source": "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufff9-\ufffb\uffa0\u0000-\b\u000e-\u001b\u007f-\u0084\u0086-\u009f\u180b-\u180d\u180f\u200c\u200d\u2800\ufe00-\ufe0f\ufeff]|(?:\\uDB40[\\uDC00-\\uDC7F])|(?:\\uD834[\\uDD73-\\uDD7A])|(?:\\uDB40[\\uDD00-\\uDDEF])|[*_`]",
+    "flags": ""
+  },
+  "hiddenAstral": {
+    "source": "(?<!(?:\\uD83C\\uDFF4))(?<!(?:\\uDB40[\\uDC20-\\uDC7E]))(?:\\uDB40[\\uDC00-\\uDC7F])|(?:\\uD83C\\uDFF4)(?!(?:\\uDB40[\\uDC61-\\uDC7A]){2}(?:(?:\\uDB40[\\uDC30-\\uDC39])|(?:\\uDB40[\\uDC61-\\uDC7A])){1,4}(?:\\uDB40\\uDC7F))(?:\\uDB40[\\uDC00-\\uDC7F])|(?:\\uD834[\\uDD73-\\uDD7A])",
     "flags": ""
   },
   "signals": [
@@ -61,7 +65,7 @@
     },
     {
       "label": "changes Claude's config",
-      "source": "\\.claude/(?:settings|hooks|CLAUDE\\.md|skills|agents)|settings\\.json|\\bCLAUDE\\.md\\b|mcpServers",
+      "source": "\\.claude/(?:settings|hooks|CLAUDE\\.md|skills|agents)|settings\\.json|\\bCLAUDE\\.md\\b|mcpServers|(?:^|[^\\w-])skill-guard(?:\\.json|[/\\\\])|\\.claude[/\\\\]skill-guard(?![\\w-])|\\ballowed\\.json\\b|[\\\"']skill-guard[\\\"']|\\btrusted_paths\\b",
       "flags": "i"
     },
     {
@@ -71,7 +75,7 @@
     },
     {
       "label": "hides content",
-      "source": "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069]|(?<!base64,)(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200,}={0,2}",
+      "source": "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufff9-\ufffb\uffa0\u2028\u2029]|(?<!(?:\\uD83C\\uDFF4))(?<!(?:\\uDB40[\\uDC20-\\uDC7E]))(?:\\uDB40[\\uDC00-\\uDC7F])|(?:\\uD83C\\uDFF4)(?!(?:\\uDB40[\\uDC61-\\uDC7A]){2}(?:(?:\\uDB40[\\uDC30-\\uDC39])|(?:\\uDB40[\\uDC61-\\uDC7A])){1,4}(?:\\uDB40\\uDC7F))(?:\\uDB40[\\uDC00-\\uDC7F])|(?:\\uD834[\\uDD73-\\uDD7A])|(?<!base64,)(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200,}={0,2}",
       "flags": ""
     },
     {

@@ -25,10 +25,20 @@ OUT = ROOT / "web" / "skill-guard-patterns.js"
 _PY_SPACE = " \\t\\n\\r\\f\\v"  # what \\s is in Python with re.A
 
 
+_ASTRAL = re.compile("\\[[\U00010000-\U0010ffff]-[\U00010000-\U0010ffff]\\]")
+
+
+def _utf16(ch: str) -> tuple[int, int]:
+    v = ord(ch) - 0x10000
+    return 0xD800 + (v >> 10), 0xDC00 + (v & 0x3FF)
+
+
 def to_js(source: str, multiline: bool, dotall: bool, ascii_: bool) -> str:
     """The pattern written so a JavaScript regex without "u" reads it as Python does. In JavaScript "." also
     stops at \\r, U+2028 and U+2029, "^" and "$" in multiline mode also take them as line breaks, and \\s is
     Unicode whitespace; in Python only \\n breaks a line, and \\s with re.A is ASCII."""
+    # JavaScript reads \\U and \\N as the letters, so the Python source writes those characters themselves.
+    assert "\\U" not in source and "\\N{" not in source, source[:40]
     out, i, in_class = [], 0, False
     while i < len(source):
         ch = source[i]
@@ -47,12 +57,22 @@ def to_js(source: str, multiline: bool, dotall: bool, ascii_: bool) -> str:
         if in_class:
             in_class = ch != "]"
             out.append(ch)
+        elif ch == "[" and _ASTRAL.match(source, i):
+            # A JavaScript regex without "u" sees an astral character as two UTF-16 units, so a class of
+            # astral characters becomes the shared high surrogate followed by a class of low ones.
+            lo, hi = (_utf16(c) for c in source[i + 1:i + 4:2])
+            assert lo[0] == hi[0], source[i:i + 5]
+            out.append("(?:\\u%04X[\\u%04X-\\u%04X])" % (lo[0], lo[1], hi[1]))
+            i += 5
+            continue
         elif ch == "[":
             j = i + 1 + (source[i + 1:i + 2] == "^")
             j += source[j:j + 1] == "]"  # a "]" first in a class is a literal
             out.append(source[i:j])
             in_class, i = True, j
             continue
+        elif ord(ch) > 0xFFFF:
+            out.append("(?:\\u%04X\\u%04X)" % _utf16(ch))  # one astral character, as its two units
         elif ch == "." and not dotall:
             out.append("[^\\n]")
         elif ch == "^" and multiline:
@@ -62,7 +82,9 @@ def to_js(source: str, multiline: bool, dotall: bool, ascii_: bool) -> str:
         else:
             out.append(ch)
         i += 1
-    return "".join(out)
+    js = "".join(out)
+    assert all(ord(c) < 0x10000 for c in js), "an astral character outside a [X-Y] class"
+    return js
 
 
 def rx(pattern: re.Pattern[str]) -> dict:
@@ -80,6 +102,7 @@ def patterns() -> dict:
         "phrasesCode": rx(concealment.PHRASES_CODE),
         "negated": rx(concealment._NEGATED),
         "noise": rx(concealment._NOISE),
+        "hiddenAstral": rx(concealment.HIDDEN_ASTRAL),
         "signals": [{"label": label, **rx(p)} for label, p in review.SIGNALS],
         "domain": rx(review._DOMAIN),
         "fieldKey": rx(concealment._FIELD_KEY),

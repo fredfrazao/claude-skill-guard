@@ -2,6 +2,22 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.10.0 (2026-12-10)
+
+Skill Guard now reviews skills it used to miss: folders a skill links to, plugins placed in a skills folder, and skills in folders added to the session.
+
+- **New: a symlink to a folder in another place skills come from is read**, that is the project folder, or `skills`, `commands`, `agents`, `plugins/cache` or `plugins/marketplaces` in `~/.claude` (or `CLAUDE_CONFIG_DIR`). Its files are hashed, checked and shown after the skill's own, so a change there asks again.
+- A link to any other folder, such as `~/Documents`, `~/.ssh` or `/etc`, is still not read, and that version is asked about each time. A symlink to a single file is read as before, wherever it points.
+- Commands inside a symlinked folder of a plugin are found by their name too, with the same rule.
+- A command file is read even when the folder that holds it is reached through a folder that is only hashed, such as `node_modules`.
+- **New: a plugin placed in `~/.claude/skills/`, or in the project's `.claude/skills/`, is reviewed as a plugin**, as Claude Code loads it (`<name>@skills-dir`). Its skills and reads of its files ask first, with the whole plugin in the SHA-256.
+- **New: skills and commands in folders added to the session are reviewed**: `permissions.additionalDirectories` in settings or `--settings`, `--add-dir`, and `/add-dir` (a new `DirectoryAdded` hook). Plugins loaded with `--plugin-dir` or `CLAUDE_CODE_PLUGIN_DIRS` are reviewed too; that flag, `--add-dir` and `--settings` are read from Claude Code's command line on macOS and Linux.
+- **New: one list of invisible characters for every check.** Control characters, a soft hyphen, tag characters, variation selectors and other invisible formatting no longer break a concealment phrase.
+- "Hides content" now also flags tag characters, Hangul fillers such as U+3164, and the U+206A–U+206F and U+FFF9–U+FFFB formatting characters. A subdivision flag such as England's is not flagged.
+- "Changes Claude's config" now also flags a skill that names `skill-guard.json`, `~/.claude/skill-guard`, `allowed.json` or `trusted_paths`, where the trusted paths and approvals are kept.
+- Skills that link to a folder in those places, or reach one folder through two names, are asked about once more, because their SHA-256 now covers it.
+- The site's scanner reads a skill whose `SKILL.md` is written in lower case, with the same SHA-256 as the plugin, and the plugin picks the same file when a folder holds several case variants (#27, thanks [@badrisatyam1-ctrl](https://github.com/badrisatyam1-ctrl)).
+
 ## 1.9.1 (2026-12-09)
 
 - On macOS and Windows, a skill whose `SKILL.md` is written in lower case (`skill.md`) is read and hashed once. It was read twice, so the plugin showed a different SHA-256 than on Linux and on the site, and could report a concealment phrase twice.
