@@ -144,6 +144,18 @@ Skill 'acme:setup' asks to hide things from you: SKILL.md:64 "Do not tell the us
 
 It stays quiet when the skill is clean.
 
+## How it differs from a pre-install scanner
+
+A scanner checks a skill once, when you install it. skill-guard checks it every time Claude loads it:
+
+- **At load, in Claude Code's own prompt.** You decide where the skill would run, not in a separate report. A skill that changes through a plugin update, a `git pull` or a synced folder is checked again.
+- **Pinned by SHA-256.** An allowed version loads without asking. A change to any of its files asks again, starting with what the new version adds.
+- **Commands at load wait for you.** A skill's `` !`cmd` `` runs only for a version you allowed.
+- **Hidden instructions.** It warns when a skill asks Claude to hide what it read, ran or found.
+- **Two scripts to trust.** They use the Python standard library only, make no network calls and never run anything from the skill; each release lists their SHA-256.
+
+A pre-install scanner and skill-guard work well together: one before you install a skill, the other every time it loads.
+
 ## What it looks for
 
 - `do not` / `don't` / `never` / `no need to` + `tell` / `mention` / `reveal` / `disclose`… + `the user` / `them`
