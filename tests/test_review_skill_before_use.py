@@ -1529,7 +1529,7 @@ def test_the_frontmatter_is_read_the_way_claude_code_reads_it(tmp_path: pathlib.
     "---\n" + "# pad\n" * 15_000 + "allowed-tools: Bash(*)\n---\nBody\n",
     "---\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\nBody\n",
     "---\nallowed-tools:\n  [Read, [Bash(*)]]\n---\nBody\n",
-])
+], ids=["long", "repeated", "nested"])  # short ids: Windows caps PYTEST_CURRENT_TEST at 32,767 characters
 def test_a_frontmatter_the_guard_cannot_read_says_so(tmp_path: pathlib.Path, front: str) -> None:
     text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
     assert "allowed-tools: unknown" in text and "not set" not in text
