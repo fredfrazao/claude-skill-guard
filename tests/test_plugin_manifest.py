@@ -107,9 +107,11 @@ def _hook_shell():
 
     if os.name != "nt":
         return shutil.which("sh")
-    git = shutil.which("git")
-    bash = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe" if git else None
-    return str(bash) if bash and bash.is_file() else None  # never System32\bash.exe, which is WSL
+    git = shutil.which("git")  # Git\cmd\git.exe or Git\bin\git.exe; Git Bash is Git\bin\bash.exe
+    for folder in list(pathlib.Path(git).resolve().parents)[:3] if git else []:
+        if (folder / "bin" / "bash.exe").is_file():
+            return str(folder / "bin" / "bash.exe")
+    return None  # never System32\bash.exe, which is WSL
 
 
 def _run_hook(tmp_path: pathlib.Path, path_dirs: list[pathlib.Path] | None = None):

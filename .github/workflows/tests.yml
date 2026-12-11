@@ -36,4 +36,4 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install pytest==8.4.2
-      - run: python -m pytest -v -rfE --tb=long -p no:cacheprovider 2>&1 | Out-File -Encoding utf8 pytest.txt; $code = $LASTEXITCODE; Get-Content pytest.txt -Tail 400; exit $code
+      - run: python -m pytest -v -rfE --tb=long -p no:cacheprovider 2>&1 | Out-File -Encoding utf8 pytest.txt; $code = $LASTEXITCODE; Select-String -Pattern "ERROR|Error|rror:|Traceback|^E " pytest.txt | Select-Object -First 80; Get-Content pytest.txt -Tail 30; exit $code
