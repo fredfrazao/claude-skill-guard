@@ -45,6 +45,7 @@ from check_skill_concealment import (  # noqa: E402
 
 CONFIG = CLAUDE / "skill-guard.json"
 STATE = CLAUDE / "skill-guard" / "allowed.json"
+WINDOWS = os.name == "nt"  # every file passes X_OK there
 SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua",
                    ".ps1", ".psm1", ".bat", ".cmd"}  # every one is also in CODE_SUFFIXES, so it is read
 
@@ -802,7 +803,8 @@ def _inspect_one(target: pathlib.Path) -> dict:
             continue
         files += 1
         _record(digest, "file", rel, h.digest())
-        if path.suffix.lower() in SCRIPT_SUFFIXES or head.startswith(b"#!") or os.access(path, os.X_OK):
+        # On Windows every file passes X_OK: there a script is known by its suffix or a #! line only.
+        if path.suffix.lower() in SCRIPT_SUFFIXES or head.startswith(b"#!") or (not WINDOWS and os.access(path, os.X_OK)):
             scripts.append(shown)
         if kind != "file":
             only_hashed.append(shown)

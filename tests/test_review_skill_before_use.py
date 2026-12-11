@@ -2495,9 +2495,10 @@ def test_a_worktree_does_not_search_the_main_checkouts_subfolders(tmp_path: path
     import os
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(wt)}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
-            "print([str(p) for p, _ in c._nested_skill_dirs('setup')])")
+            "import json; print(json.dumps([str(p) for p, _ in c._nested_skill_dirs('setup')]))")
     out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
-    assert str(wt / "apps/web/.claude/skills/setup") in out.stdout and str(main) + "/apps" not in out.stdout
+    found = [pathlib.Path(p) for p in json.loads(out.stdout)]
+    assert found == [wt / "apps/web/.claude/skills/setup"]
 
 
 def test_a_main_checkout_skill_does_not_hide_a_worktree_command_of_the_same_name(tmp_path: pathlib.Path) -> None:
@@ -2590,3 +2591,12 @@ def test_a_plugin_agent_is_reviewed_with_its_plugin(tmp_path: pathlib.Path) -> N
         "acme@market": [{"scope": "user", "installPath": str(root), "version": "1.0.0"}]}})})
     text = reason(run(tmp_path, agent("acme:deployer"))[1])
     assert "plugin acme@market 1.0.0" in text and "pipes a download into a shell" in text
+
+
+def test_on_windows_a_file_is_a_script_by_its_suffix_or_first_line(tmp_path: pathlib.Path, monkeypatch) -> None:
+    root = tmp_path / "s"
+    skill(root, {"SKILL.md": "x\n", "notes.txt": "y\n", "run": "#!/bin/sh\necho\n", "go.ps1": "Write-Host\n"})
+    for f in root.iterdir():
+        f.chmod(0o755)  # what os.access reports for every file on Windows
+    monkeypatch.setattr(review_skill_before_use, "WINDOWS", True)
+    assert review_skill_before_use.inspect(root)["scripts"] == ["go.ps1", "run"]
