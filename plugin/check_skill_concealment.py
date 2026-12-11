@@ -718,6 +718,93 @@ def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
     return found
 
 
+
+AGENT_MAX_FILES = 5_000  # .md files looked at per agents folder; past this an agent may be missed (see Limits)
+
+
+def agent_bases() -> list[pathlib.Path]:
+    """The agents folders Claude Code loads subagents from: yours, the project's (and in a worktree the main
+    checkout's) and those of folders added to the session."""
+    return list(dict.fromkeys([CLAUDE / "agents",
+                               *(p / ".claude" / "agents" for p in [*_project_dirs(), *added_dirs()])]))
+
+
+def _agent_files(base: pathlib.Path) -> list[pathlib.Path]:
+    """Every .md file in an agents folder and its subfolders, symlinked folders included (each real folder once)."""
+    out: list[pathlib.Path] = []
+    seen: set = set()
+    stack = [(base, 0)]
+    while stack and len(out) < AGENT_MAX_FILES and not out_of_time():
+        folder, depth = stack.pop()
+        try:
+            key = os.path.realpath(folder)
+            if key in seen or not folder.is_dir():
+                continue
+            seen.add(key)
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)[:MAX_ENTRIES]
+        except OSError:
+            continue
+        for e in entries:
+            p = pathlib.Path(e.path)
+            try:
+                if e.name.lower().endswith(".md") and p.is_file():
+                    out.append(p)
+                elif depth < 8 and e.name not in SKIP_DIRS and p.is_dir():
+                    stack.append((p, depth + 1))
+            except OSError:
+                continue
+    return out
+
+
+def agent_fields(path: pathlib.Path):
+    """An agent file's frontmatter keys, read like a skill's; None when it is not plain enough to be sure."""
+    try:
+        if not path.is_file():
+            return {}
+        with path.open("rb") as fh:
+            return fm_fields(decode_kept(fh.read(65536)))
+    except OSError:
+        return None
+
+
+def preloaded(fields) -> list[str]:
+    """The skills an agent's `skills:` field loads into it, which reach the agent without the Skill tool."""
+    value = fields.get("skills") if isinstance(fields, dict) else None
+    items = value if isinstance(value, list) else str(value or "").split(",")
+    return [str(i).strip().strip("'\"") for i in items if str(i).strip().strip("'\"")][:50]
+
+
+def agent_targets(name: str) -> tuple[list[pathlib.Path], list[pathlib.Path], bool]:
+    """(agent files or plugins, skills they preload, whether a preloaded list could not be read) for the
+    subagent_type `name`. A plugin's agent ("plugin:agent") is reviewed with the whole plugin, as its skills are."""
+    name = name.strip()
+    prefix, _, agent = name.rpartition(":")
+    if not _valid(agent):
+        return [], [], False
+    if prefix:
+        roots = _plugin_roots(prefix.split(":")[0])
+        files = [f for r in roots for f in _agent_files(r / "agents")]
+        found = list(roots)
+    else:
+        files = [f for b in agent_bases() for f in _agent_files(b)]
+        found = []
+    skills: list[pathlib.Path] = []
+    unknown = False
+    for f in files:
+        fields = agent_fields(f)
+        if fields is None:  # not plain enough: it may be this agent, with any skills
+            found += [] if prefix else [f]
+            unknown = True
+            continue
+        own = fields.get("name")
+        if (own if isinstance(own, str) and own.strip() else f.stem) != agent:
+            continue
+        found += [] if prefix else [f]
+        for s in preloaded(fields):
+            skills += skill_dirs(s)
+    return list(dict.fromkeys(found)), list(dict.fromkeys(skills)), unknown
+
+
 _manifests: dict = {}
 _unreadable: set = set()  # plugins whose manifest exists but could not be read: their name may be anything
 

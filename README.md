@@ -11,6 +11,7 @@
 Small Claude Code hooks for skills you did not write:
 
 - **Ask before a skill loads.** Before Claude loads a skill, you see what it does and choose whether it runs; reading its files first asks too. When a skill you allowed changes, you see what changed.
+- **Ask before a subagent starts.** A custom agent and the skills it preloads are reviewed the same way before Claude starts it.
 - **Block commands at load.** A skill can run shell commands while it loads (`` !`cmd` ``). They run only for a version you allowed.
 - **Warn about hidden instructions.** When a skill tells Claude to hide something from you, you get a warning.
 
@@ -213,6 +214,13 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
            ]
          },
          {
+           "matcher": "Agent|Task",
+           "hooks": [
+             { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 15,
+               "onFailure": "block" }
+           ]
+         },
+         {
            "matcher": "Read|Grep",
            "hooks": [
              { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 15 }
@@ -224,6 +232,12 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
            "matcher": "Skill",
            "hooks": [
              { "type": "command", "command": "python3 ~/.claude/hooks/check_skill_concealment.py", "timeout": 10 },
+             { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 10 }
+           ]
+         },
+         {
+           "matcher": "Agent|Task",
+           "hooks": [
              { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 10 }
            ]
          }
@@ -259,6 +273,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
 
    - Without the `UserPromptExpansion` entries, skills you start yourself with `/` are neither reviewed nor checked for concealment phrases.
    - Without the `PreToolUse` entry you only get the warnings, never the prompt.
+   - Without the `Agent|Task` entries, subagents and the skills they preload start without the prompt, and each allowed agent is asked about again.
    - Without the `Read|Grep` entry, Claude can read a skill's files before you allow it. It has no `onFailure`: if the check cannot tell whether a file is a skill's, the read goes ahead.
    - Without `review_skill_before_use.py` in `PostToolUse`, it asks every time.
    - Without the `DirectoryAdded` entry, skills in a folder you add with `/add-dir` during a session are not reviewed. Folders added in settings or with `--add-dir` still are.

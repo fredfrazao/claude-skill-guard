@@ -4,6 +4,13 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 
 ## 1.11.0 (2026-12-11)
 
+Skill Guard now reviews subagents, and the skills a worktree loads from the main checkout.
+
+- **New: a subagent is reviewed before Claude starts it.** An agent's file is its prompt, and the skills in its `skills:` field are loaded into it without the Skill tool, so they used to reach Claude without the review.
+- The prompt shows where the agent comes from, what it says, its `tools`, `permissionMode`, `mcpServers` and `hooks`, the skills it preloads, and what all those files can do. Allowing it records that version; a change to the agent or to a skill it preloads asks again.
+- Agents are found in `~/.claude/agents`, the project's `.claude/agents` and those of added folders, subfolders included, by their frontmatter name. A plugin's agent is reviewed with its whole plugin. Built-in agents have no file and are left alone.
+- Reading an agent's file asks first, as for a skill.
+- The plugin adds hooks on `PreToolUse` and `PostToolUse` for `Agent|Task`. If you installed by hand, add the new entries from the README.
 - **New: in a git worktree, the main checkout's skills and commands are reviewed.** Claude Code also loads `.claude/skills` and `.claude/commands` from the main checkout, even when they are not in git. They used to load without a prompt; now they are asked about like the project's, and reads of their files ask too.
 - The prompt says where they come from: "the main checkout's .claude/skills/<name>". A skill there does not hide a command of the same name in the worktree: both are reviewed.
 - The main checkout is found from the files git writes (`.git` and `commondir`), without running git. A submodule does not bring in the outer repository.
