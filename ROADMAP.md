@@ -4,7 +4,7 @@ Where claude-skill-guard is heading. The themes below are in no particular order
 
 This is a direction, not a commitment. If something here matters to you, or is missing, [open an issue](https://github.com/fredfrazao/claude-skill-guard/issues).
 
-**Last reviewed:** 2026-12-09
+**Last reviewed:** 2026-12-11
 
 ## What stays the same
 
@@ -16,7 +16,6 @@ This is a direction, not a commitment. If something here matters to you, or is m
 
 Ways a skill can still reach Claude without the prompt, most of them listed in [docs/limits.md](docs/limits.md).
 
-- Skills that a git worktree loads from the main checkout are found and reviewed.
 - Reading the files of skills in nested project folders or in managed settings asks too.
 
 ## Better detection and reading

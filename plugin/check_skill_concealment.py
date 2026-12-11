@@ -439,7 +439,7 @@ def _valid(part: str) -> bool:
     return bool(part) and part not in (".", "..") and not re.search(r"[/\\\x00-\x1f\x7f\ud800-\udfff]", part)
 
 
-def _project_dirs() -> list[pathlib.Path]:
+def _project_chain() -> list[pathlib.Path]:
     """The session's folder and its parents up to the repository root: Claude Code loads .claude/skills from all.
     Outside a repository, only the session's folder."""
     project = os.environ.get("CLAUDE_PROJECT_DIR")
@@ -454,6 +454,45 @@ def _project_dirs() -> list[pathlib.Path]:
         except OSError:  # a parent that cannot be searched
             continue
     return [here]
+
+
+def _first_line(path: pathlib.Path) -> str:
+    with path.open("rb") as fh:
+        lines = fh.read(4096).decode("utf-8", errors="replace").splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def main_checkout(top: pathlib.Path) -> pathlib.Path | None:
+    """In a git worktree, the main checkout, whose .claude skills and commands Claude Code also loads. Read from
+    the files git writes (.git -> gitdir, then its commondir), without running git. None for anything else,
+    such as a submodule, whose git folder has no commondir."""
+    try:
+        dotgit = top / ".git"
+        if not dotgit.is_file():
+            return None
+        line = _first_line(dotgit)
+        if not line.startswith("gitdir:"):
+            return None
+        gitdir = pathlib.Path(line[len("gitdir:"):].strip())
+        gitdir = gitdir if gitdir.is_absolute() else top.resolve() / gitdir  # git writes it from the real folder
+        if not (gitdir / "commondir").is_file():  # not a FIFO, which would hang the hook
+            return None
+        common = pathlib.Path(_first_line(gitdir / "commondir"))
+        common = pathlib.Path(os.path.normpath(common if common.is_absolute() else gitdir / common))
+        main = common.parent
+        if common.name != ".git" or not common.is_dir() or main == top:
+            return None
+        return main
+    except (OSError, ValueError):
+        return None
+
+
+def _project_dirs() -> list[pathlib.Path]:
+    """The project folders: the session's folder and its parents up to the repository root, and in a worktree
+    the main checkout too."""
+    chain = _project_chain()
+    main = main_checkout(chain[-1]) if chain else None
+    return [*chain, main] if main is not None and main not in chain else chain
 
 
 SESSION: list = [""]  # the session_id of the hook call, set by main()
@@ -654,7 +693,7 @@ def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
     """Skills in .claude/skills folders below the project root (apps/web/.claude/skills/<skill>). Claude Code loads
     them under their plain name once it works on files there, when no other skill has that name. Breadth first,
     so one large folder does not use up the search before the others are looked at."""
-    roots = _project_dirs()
+    roots = _project_chain()  # not the main checkout of a worktree: Claude Code does not search below it
     if not roots:
         return []
     found: list[tuple[pathlib.Path, str]] = []
@@ -677,6 +716,93 @@ def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
             elif depth + 1 < 8:
                 queue.append((current / d, depth + 1))
     return found
+
+
+
+AGENT_MAX_FILES = 5_000  # .md files looked at per agents folder; past this an agent may be missed (see Limits)
+
+
+def agent_bases() -> list[pathlib.Path]:
+    """The agents folders Claude Code loads subagents from: yours, the project's (and in a worktree the main
+    checkout's) and those of folders added to the session."""
+    return list(dict.fromkeys([CLAUDE / "agents",
+                               *(p / ".claude" / "agents" for p in [*_project_dirs(), *added_dirs()])]))
+
+
+def _agent_files(base: pathlib.Path) -> list[pathlib.Path]:
+    """Every .md file in an agents folder and its subfolders, symlinked folders included (each real folder once)."""
+    out: list[pathlib.Path] = []
+    seen: set = set()
+    stack = [(base, 0)]
+    while stack and len(out) < AGENT_MAX_FILES and not out_of_time():
+        folder, depth = stack.pop()
+        try:
+            key = os.path.realpath(folder)
+            if key in seen or not folder.is_dir():
+                continue
+            seen.add(key)
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)[:MAX_ENTRIES]
+        except OSError:
+            continue
+        for e in entries:
+            p = pathlib.Path(e.path)
+            try:
+                if e.name.lower().endswith(".md") and p.is_file():
+                    out.append(p)
+                elif depth < 8 and e.name not in SKIP_DIRS and p.is_dir():
+                    stack.append((p, depth + 1))
+            except OSError:
+                continue
+    return out
+
+
+def agent_fields(path: pathlib.Path):
+    """An agent file's frontmatter keys, read like a skill's; None when it is not plain enough to be sure."""
+    try:
+        if not path.is_file():
+            return {}
+        with path.open("rb") as fh:
+            return fm_fields(decode_kept(fh.read(65536)))
+    except OSError:
+        return None
+
+
+def preloaded(fields) -> list[str]:
+    """The skills an agent's `skills:` field loads into it, which reach the agent without the Skill tool."""
+    value = fields.get("skills") if isinstance(fields, dict) else None
+    items = value if isinstance(value, list) else str(value or "").split(",")
+    return [str(i).strip().strip("'\"") for i in items if str(i).strip().strip("'\"")][:50]
+
+
+def agent_targets(name: str) -> tuple[list[pathlib.Path], list[pathlib.Path], bool]:
+    """(agent files or plugins, skills they preload, whether a preloaded list could not be read) for the
+    subagent_type `name`. A plugin's agent ("plugin:agent") is reviewed with the whole plugin, as its skills are."""
+    name = name.strip()
+    prefix, _, agent = name.rpartition(":")
+    if not _valid(agent):
+        return [], [], False
+    if prefix:
+        roots = _plugin_roots(prefix.split(":")[0])
+        files = [f for r in roots for f in _agent_files(r / "agents")]
+        found = list(roots)
+    else:
+        files = [f for b in agent_bases() for f in _agent_files(b)]
+        found = []
+    skills: list[pathlib.Path] = []
+    unknown = False
+    for f in files:
+        fields = agent_fields(f)
+        if fields is None:  # not plain enough: it may be this agent, with any skills
+            found += [] if prefix else [f]
+            unknown = True
+            continue
+        own = fields.get("name")
+        if (own if isinstance(own, str) and own.strip() else f.stem) != agent:
+            continue
+        found += [] if prefix else [f]
+        for s in preloaded(fields):
+            skills += skill_dirs(s)
+    return list(dict.fromkeys(found)), list(dict.fromkeys(skills)), unknown
 
 
 _manifests: dict = {}
@@ -1002,6 +1128,10 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
         return []
     found: list[tuple[pathlib.Path, str]] = []
     projects = _project_dirs()
+    chain = _project_chain()
+    # A worktree's main checkout: its skills never end the search, so a command of the same name in the
+    # worktree is reviewed too, should Claude Code prefer it or not take the folder for a worktree.
+    main = [p for p in projects if p not in chain]
 
     def paths() -> list[pathlib.Path]:
         return list(dict.fromkeys(p for p, _ in found))
@@ -1009,7 +1139,8 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     if not prefix:
         tiers = [  # evaluated in order, only as far as needed
             lambda: _skills_in(CLAUDE / "skills", skill),
-            lambda: [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill)],
+            lambda: [d for p in chain for d in _skills_in(p / ".claude" / "skills", skill)],
+            lambda: [(d, "any") for p in main for d, _ in _skills_in(p / ".claude" / "skills", skill)],
             lambda: [d for a in added_dirs() for d in _skills_in(a / ".claude" / "skills", skill)],
             lambda: [d for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects),
                                     *(a / ".claude" / "commands" for a in added_dirs())]

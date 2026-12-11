@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True  # no __pycache__ beside the scripts: the plugin'
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, follows_out, out_of_time,
-    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, _project_dirs, _skill_md, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
+    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, agent_bases, _agent_files, agent_fields, agent_targets, preloaded, _project_chain, _project_dirs, _skill_md, main_checkout, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -244,6 +244,10 @@ def _source(target: pathlib.Path) -> str:
     if project and _under(real, pathlib.Path(project).resolve()):
         where = "this project's " + str(real.relative_to(pathlib.Path(project).resolve()).as_posix())
         return _show(where, 70)
+    chain = _project_chain()
+    main = main_checkout(chain[-1]) if chain else None
+    if main is not None and _under(real, main.resolve()) and not _under(real, CLAUDE.resolve()):
+        return _show("the main checkout's " + str(real.relative_to(main.resolve()).as_posix()), 70)
     home, where = str(pathlib.Path.home().resolve()), str(real)
     if where == home or where.startswith(home + os.sep):
         where = "~" + where[len(home):]
@@ -1247,6 +1251,7 @@ def typed_command(payload: dict) -> None:
 
 
 READ_TOOLS = {"Read": "file_path", "Grep": "path"}
+AGENT_TOOLS = ("Agent", "Task")  # Task is the older name of the tool
 
 
 def _id(path: pathlib.Path):
@@ -1328,6 +1333,12 @@ def _owner(path: pathlib.Path, workdir: pathlib.Path):
                         return here
                 break
             return path if path.is_dir() or path.suffix.lower() == ".md" else None
+    agent_places = agent_bases()
+    for base in agent_places:  # an agent's file is its prompt
+        if holds(base):
+            for f in _agent_files(base):
+                if holds(f):
+                    return f
     roots = sorted(plugin_roots())
     for root in roots:
         if holds(root):
@@ -1335,7 +1346,7 @@ def _owner(path: pathlib.Path, workdir: pathlib.Path):
     # a folder above them: ~/.claude, ~/.claude/plugins/cache/<marketplace>, a project's .claude
     here = _id(path)
     if here is not None and here not in home and path.is_dir():
-        places = [*skill_bases, *command_bases, CLAUDE / "plugins" / "cache", *roots]
+        places = [*skill_bases, *command_bases, *agent_places, CLAUDE / "plugins" / "cache", *roots]
         if any(here in _ancestors(b) for b in places if _id(b) is not None):
             return "above"
     return None
@@ -1396,6 +1407,9 @@ def main(payload: dict) -> None:
     if event == "PreToolUse" and payload.get("tool_name") in READ_TOOLS:
         read_tool(payload, str(payload["tool_name"]))
         return
+    if payload.get("tool_name") in AGENT_TOOLS:
+        agent_call(event, payload)
+        return
     if payload.get("tool_name", "Skill") != "Skill":
         return
     name = str((payload.get("tool_input") or {}).get("skill") or "").strip()
@@ -1411,14 +1425,20 @@ def main(payload: dict) -> None:
         return  # built-in or not on disk: normal permissions apply
     if all(_trusted(t) for t in targets):
         return
-    call = str(payload.get("tool_use_id") or "")
+    _review(event, payload, name, targets, lambda: _tools_now(targets, name),
+             lambda before, info: summary(name, targets, info, before))
 
+
+def _review(event: str, payload: dict, key: str, targets: list, tools, ask) -> None:
+    """Ask before a skill or agent you have not allowed (PreToolUse); record the version you allowed once the
+    call ran (PostToolUse). `key` names the entry in allowed.json; `ask(before, info)` builds the prompt."""
+    call = str(payload.get("tool_use_id") or "")
     if event == "PostToolUse":
         # The call ran, so you allowed it. Record the version the prompt showed you, and only that one:
-        # nothing is recorded for a call that was never asked about, or for a skill that changed since.
+        # nothing is recorded for a call that was never asked about, or for one that changed since.
         state = _load(STATE)
         shown = _pending(state).get(call) if call else None
-        if not isinstance(shown, dict) or shown.get("name") != name:
+        if not isinstance(shown, dict) or shown.get("name") != key:
             return
         info = inspect(targets)
         hits = [h for t in targets for h in scan(t)[0]]
@@ -1426,23 +1446,94 @@ def main(payload: dict) -> None:
         def record(s: dict) -> None:
             _pending(s).pop(call, None)
             if shown.get("sha") == info["sha"] and info["complete"]:
-                s[name] = {"sha": info["sha"], "parts": info["parts"], "date": datetime.date.today().isoformat(),
-                           "facts": facts(info, hits, _tools_now(targets, name))}
+                s[key] = {"sha": info["sha"], "parts": info["parts"], "date": datetime.date.today().isoformat(),
+                          "facts": facts(info, hits, tools())}
         _update(record)
         if shown.get("sha") != info["sha"]:
-            _emit({"systemMessage": f"skill-guard: '{_show(name)}' changed between the prompt and its use, so this "
-                                    "version was not recorded. It will be asked about again."})
+            shown_name = key[len(AGENT_KEY):] if key.startswith(AGENT_KEY) else key
+            _emit({"systemMessage": f"skill-guard: '{_show(shown_name)}' changed between the prompt and its use, so "
+                                    "this version was not recorded. It will be asked about again."})
         return
-
     info = inspect(targets)
     state = _load(STATE)
-    before = state.get(name) if isinstance(state.get(name), dict) else None
+    before = state.get(key) if isinstance(state.get(key), dict) else None
     if before and before.get("sha") == info["sha"] and info["complete"]:
         return
-    if call:  # so the commands the skill runs while loading, and PostToolUse, can follow your answer
-        _remember(call, {"name": name, "sha": info["sha"], "parts": info["parts"]})
-    _ask(summary(name, targets, info, before))
+    if call:  # so the commands a skill runs while loading, and PostToolUse, can follow your answer
+        _remember(call, {"name": key, "sha": info["sha"], "parts": info["parts"]})
+    _ask(ask(before, info))
 
+
+AGENT_KEY = "agent/"  # in allowed.json: an agent's entry (no skill name has a "/")
+AGENT_FIELDS = ("tools", "disallowedTools", "permissionMode", "model", "mcpServers", "hooks", "isolation")
+
+
+def _field_text(value) -> str:
+    if isinstance(value, list):
+        return ", ".join(_show(str(v), 40) for v in value[:12]) + (" ..." if len(value) > 12 else "")
+    return _cut(str(value), 160) if value not in (None, "") else "set over several lines (see the file)"
+
+
+def agent_summary(name: str, agents: list, skills: list, unknown: bool, info: dict, before) -> str:
+    """The prompt for a subagent: where it comes from, what its frontmatter lets it do, the skills it preloads
+    (they reach it without the Skill prompt, so they are reviewed here) and what the files can do."""
+    lines = [f"Skill guard: review the agent '{_show(name)}' before Claude starts it."]
+    if before:
+        lines.append(f"Changed since you allowed it on {_show(str(before.get('date', '?')), 20)} "
+                     f"({_show(str(before.get('sha', '?'))[:12], 12)} -> {info['sha'][:12]}).")
+    lines.append(f"From: {_source(agents[0])}, {info['files']} file(s), sha256 {info['sha'][:12]}")
+    if len(agents) > 1:
+        lines.append(f"Also answers to this name: {_list([_source(a) for a in agents[1:]], 3)} (all reviewed here)")
+    own = next((a for a in agents if a.is_file()), None)
+    fields = agent_fields(own) if own is not None else {}
+    if isinstance(fields, dict):
+        if fields.get("description"):
+            lines.append(f"Says: {_cut(str(fields['description']), 160)}")
+        for k in AGENT_FIELDS:
+            if k in fields:
+                lines.append(f"{k}: {_field_text(fields[k])}")
+        if "tools" not in fields:
+            lines.append("tools: not set (all of yours)")
+    elif own is not None:
+        lines.append("Its frontmatter is not plain enough to read for sure: check the file before allowing it.")
+    names = preloaded(fields) if isinstance(fields, dict) else []
+    if names or unknown:
+        lines.append(f"Preloads skills, which reach it without the Skill prompt: {_list([_show(n, 40) for n in names], 5) or 'unknown'}"
+                     + (f"; reviewed here: {_list([_source(t) for t in skills], 3)}" if skills else ""))
+    if info["scripts"]:
+        lines.append(f"Scripts: {_list(info['scripts'], 5)}")
+    if info["signals"]:
+        lines.append("Can: " + "; ".join(f"{k} ({v})" for k, v in info["signals"].items()))
+    if info["domains"]:
+        lines.append(f"Domains: {_list([_show(d, 60) for d in info['domains']], 5)}")
+    hits = [h for t in [*agents, *skills] for h in scan(t)[0]]
+    if hits:
+        lines.append(f"Asks to hide things: {_list(hits, 3)}")
+    if info["notes"]:
+        lines.append(f"Not read: {_list(info['notes'], 3)}")
+    lines.append("Allow once to start it; this version will not be asked again." if info["complete"] else
+                 "Not all of it could be read, so this version will be asked about each time.")
+    return "\n".join(lines)
+
+
+def agent_call(event: str, payload: dict) -> None:
+    """PreToolUse and PostToolUse on the Agent tool: a subagent's file is its prompt, and the skills in its
+    `skills:` field are loaded into it without the Skill tool. Built-in agents have no file: not looked at."""
+    name = str((payload.get("tool_input") or {}).get("subagent_type") or "").strip()
+    if not name:
+        return
+    agents, skills, unknown = agent_targets(name)
+    if not agents:
+        plugin = name.rpartition(":")[0]
+        if event == "PreToolUse" and plugin and _plugin_roots(plugin.split(":")[0]):
+            _ask(f"skill-guard could not find the agent '{_show(name)}' in its plugin, so it cannot show what it "
+                 "does. Allow it only if you trust that plugin.")
+        return
+    targets = list(dict.fromkeys([*agents, *skills]))
+    if all(_trusted(t) for t in targets):
+        return
+    _review(event, payload, AGENT_KEY + name, targets, lambda: "",
+            lambda before, info: agent_summary(name, agents, skills, unknown, info, before))
 
 if __name__ == "__main__":
     _event, _tool = "", "Skill"
@@ -1455,6 +1546,8 @@ if __name__ == "__main__":
             _event = "UserPromptExpansion"
         elif '"PreToolUse"' in _raw and '"Skill"' in _raw:
             _event = "PreToolUse"
+        elif '"PreToolUse"' in _raw and '"Agent"' in _raw:
+            _event, _tool = "PreToolUse", "Agent"
         _payload = json.loads(_raw)
         if isinstance(_payload, dict):
             _event = str(_payload.get("hook_event_name") or "PreToolUse")
@@ -1465,6 +1558,8 @@ if __name__ == "__main__":
             _block_shell("skill-guard could not check this skill, so the commands it runs while loading are blocked.")
         elif _event == "UserPromptExpansion":
             _block_typed(f"skill-guard could not check this command ({type(exc).__name__}), so it was not run.")
+        elif _event == "PreToolUse" and _tool in AGENT_TOOLS:
+            _ask(f"skill-guard could not check this agent ({type(exc).__name__}). Allow it only if you trust it.")
         elif _event == "PreToolUse" and _tool == "Skill":
             _ask(f"skill-guard could not check this skill ({type(exc).__name__}). Allow it only if you trust it.")
         elif _event == "PreToolUse" and _tool in READ_TOOLS:
