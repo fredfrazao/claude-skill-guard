@@ -439,7 +439,7 @@ def _valid(part: str) -> bool:
     return bool(part) and part not in (".", "..") and not re.search(r"[/\\\x00-\x1f\x7f\ud800-\udfff]", part)
 
 
-def _project_dirs() -> list[pathlib.Path]:
+def _project_chain() -> list[pathlib.Path]:
     """The session's folder and its parents up to the repository root: Claude Code loads .claude/skills from all.
     Outside a repository, only the session's folder."""
     project = os.environ.get("CLAUDE_PROJECT_DIR")
@@ -454,6 +454,43 @@ def _project_dirs() -> list[pathlib.Path]:
         except OSError:  # a parent that cannot be searched
             continue
     return [here]
+
+
+def _first_line(path: pathlib.Path) -> str:
+    with path.open("rb") as fh:
+        lines = fh.read(4096).decode("utf-8", errors="replace").splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def main_checkout(top: pathlib.Path) -> pathlib.Path | None:
+    """In a git worktree, the main checkout, whose .claude skills and commands Claude Code also loads. Read from
+    the files git writes (.git -> gitdir, then its commondir), without running git. None for anything else,
+    such as a submodule, whose git folder has no commondir."""
+    try:
+        dotgit = top / ".git"
+        if not dotgit.is_file():
+            return None
+        line = _first_line(dotgit)
+        if not line.startswith("gitdir:"):
+            return None
+        gitdir = pathlib.Path(line[len("gitdir:"):].strip())
+        gitdir = gitdir if gitdir.is_absolute() else top / gitdir
+        common = pathlib.Path(_first_line(gitdir / "commondir"))
+        common = pathlib.Path(os.path.normpath(common if common.is_absolute() else gitdir / common))
+        main = common.parent
+        if common.name != ".git" or not common.is_dir() or main == top:
+            return None
+        return main
+    except (OSError, ValueError):
+        return None
+
+
+def _project_dirs() -> list[pathlib.Path]:
+    """The project folders: the session's folder and its parents up to the repository root, and in a worktree
+    the main checkout too."""
+    chain = _project_chain()
+    main = main_checkout(chain[-1]) if chain else None
+    return [*chain, main] if main is not None and main not in chain else chain
 
 
 SESSION: list = [""]  # the session_id of the hook call, set by main()
@@ -654,7 +691,7 @@ def _nested_skill_dirs(skill: str) -> list[tuple[pathlib.Path, str]]:
     """Skills in .claude/skills folders below the project root (apps/web/.claude/skills/<skill>). Claude Code loads
     them under their plain name once it works on files there, when no other skill has that name. Breadth first,
     so one large folder does not use up the search before the others are looked at."""
-    roots = _project_dirs()
+    roots = _project_chain()  # not the main checkout of a worktree: Claude Code does not search below it
     if not roots:
         return []
     found: list[tuple[pathlib.Path, str]] = []

@@ -75,7 +75,7 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - A plugin skill whose files are not found is asked about, with a note that its contents could not be shown.
 - Nested skills (`apps/web/.claude/skills`) are searched for level by level, for at most 1 second and 7 levels down. Hidden folders, `node_modules`, virtual environments and symlinked folders are skipped.
 - A nested skill past that is not reviewed. If nothing else has its name, it loads without a prompt and its load commands are blocked.
-- Not covered: managed skills, a plugin from a `.zip` or `--plugin-url`, a worktree that loads the main checkout's skills, and the command line on Windows (`--add-dir`, `--plugin-dir`, `--settings`; settings files and `/add-dir` count there too). These are not reviewed, and their load commands are blocked when their files are not found.
+- Not covered: managed skills, a plugin from a `.zip` or `--plugin-url`, and the command line on Windows (`--add-dir`, `--plugin-dir`, `--settings`; settings files and `/add-dir` count there too). These are not reviewed, and their load commands are blocked when their files are not found.
 
 ## What the summary means
 
