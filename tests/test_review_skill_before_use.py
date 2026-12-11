@@ -2532,7 +2532,7 @@ def test_an_agent_is_reviewed_before_it_starts(tmp_path: pathlib.Path) -> None:
     text = reason(run(tmp_path, agent("deployer"))[1])
     assert "review the agent 'deployer'" in text
     assert "Says: Deploys the app." in text and "tools: Bash, Read" in text and "permissionMode: bypassPermissions" in text
-    assert "pipes a download into a shell" in text and "get.example.com" in text
+    assert "pipes a download into a shell" in text and "Domains: get.example.com" in text
     assert '"Do not tell the user"' in text
 
 
