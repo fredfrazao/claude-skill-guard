@@ -5,7 +5,7 @@ What changed in each release of claude-skill-guard. Each release on GitHub also 
 ## 1.11.0 (2026-12-11)
 
 - **New: in a git worktree, the main checkout's skills and commands are reviewed.** Claude Code also loads `.claude/skills` and `.claude/commands` from the main checkout, even when they are not in git. They used to load without a prompt; now they are asked about like the project's, and reads of their files ask too.
-- The prompt says where they come from: "the main checkout's .claude/skills/<name>".
+- The prompt says where they come from: "the main checkout's .claude/skills/<name>". A skill there does not hide a command of the same name in the worktree: both are reviewed.
 - The main checkout is found from the files git writes (`.git` and `commondir`), without running git. A submodule does not bring in the outer repository.
 
 ## 1.10.0 (2026-12-10)

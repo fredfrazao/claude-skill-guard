@@ -474,7 +474,9 @@ def main_checkout(top: pathlib.Path) -> pathlib.Path | None:
         if not line.startswith("gitdir:"):
             return None
         gitdir = pathlib.Path(line[len("gitdir:"):].strip())
-        gitdir = gitdir if gitdir.is_absolute() else top / gitdir
+        gitdir = gitdir if gitdir.is_absolute() else top.resolve() / gitdir  # git writes it from the real folder
+        if not (gitdir / "commondir").is_file():  # not a FIFO, which would hang the hook
+            return None
         common = pathlib.Path(_first_line(gitdir / "commondir"))
         common = pathlib.Path(os.path.normpath(common if common.is_absolute() else gitdir / common))
         main = common.parent
@@ -1039,6 +1041,10 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
         return []
     found: list[tuple[pathlib.Path, str]] = []
     projects = _project_dirs()
+    chain = _project_chain()
+    # A worktree's main checkout: its skills never end the search, so a command of the same name in the
+    # worktree is reviewed too, should Claude Code prefer it or not take the folder for a worktree.
+    main = [p for p in projects if p not in chain]
 
     def paths() -> list[pathlib.Path]:
         return list(dict.fromkeys(p for p, _ in found))
@@ -1046,7 +1052,8 @@ def skill_dirs(name: str) -> list[pathlib.Path]:
     if not prefix:
         tiers = [  # evaluated in order, only as far as needed
             lambda: _skills_in(CLAUDE / "skills", skill),
-            lambda: [d for p in projects for d in _skills_in(p / ".claude" / "skills", skill)],
+            lambda: [d for p in chain for d in _skills_in(p / ".claude" / "skills", skill)],
+            lambda: [(d, "any") for p in main for d, _ in _skills_in(p / ".claude" / "skills", skill)],
             lambda: [d for a in added_dirs() for d in _skills_in(a / ".claude" / "skills", skill)],
             lambda: [d for base in [CLAUDE / "commands", *(p / ".claude" / "commands" for p in projects),
                                     *(a / ".claude" / "commands" for a in added_dirs())]

@@ -246,7 +246,7 @@ def _source(target: pathlib.Path) -> str:
         return _show(where, 70)
     chain = _project_chain()
     main = main_checkout(chain[-1]) if chain else None
-    if main is not None and _under(real, main.resolve()):
+    if main is not None and _under(real, main.resolve()) and not _under(real, CLAUDE.resolve()):
         return _show("the main checkout's " + str(real.relative_to(main.resolve()).as_posix()), 70)
     home, where = str(pathlib.Path.home().resolve()), str(real)
     if where == home or where.startswith(home + os.sep):
