@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import pathlib
+
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugin"
@@ -41,7 +44,7 @@ def test_the_plugin_folder_ships_only_what_runs() -> None:
     tracked = subprocess.run(["git", "ls-files", "plugin"], cwd=ROOT, capture_output=True, text=True).stdout.split()
     if tracked:  # a checkout without git (a release tarball) checks the files on disk
         assert {t[len("plugin/"):] for t in tracked} == SHIPPED
-    on_disk = {str(f.relative_to(PLUGIN)) for f in PLUGIN.rglob("*") if f.is_file() and "__pycache__" not in f.parts}
+    on_disk = {f.relative_to(PLUGIN).as_posix() for f in PLUGIN.rglob("*") if f.is_file() and "__pycache__" not in f.parts}
     assert on_disk == SHIPPED
     assert (PLUGIN / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
 
@@ -96,3 +99,66 @@ def test_changelog_and_readme_name_the_plugin_version() -> None:
     assert first and first.group(1) == version  # every release starts with its changelog entry
     for readme in (ROOT / "README.md", PLUGIN / "README.md"):
         assert set(re.findall(r"#v(\d+\.\d+\.\d+)", readme.read_text(encoding="utf-8"))) == {version}, readme
+
+
+def _hook_shell():
+    """The shell Claude Code runs a shell-form hook in: sh on macOS and Linux, Git Bash on Windows."""
+    import shutil
+
+    if os.name != "nt":
+        return shutil.which("sh")
+    git = shutil.which("git")
+    bash = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe" if git else None
+    return str(bash) if bash and bash.is_file() else None  # never System32\bash.exe, which is WSL
+
+
+def _run_hook(tmp_path: pathlib.Path, path_dirs: list[pathlib.Path] | None = None):
+    import subprocess
+
+    sh = _hook_shell()
+    if not sh:
+        pytest.skip("no sh or Git Bash")
+    root = tmp_path / "plug $(echo pwned) `echo pwned` 'q' x"  # a hostile plugin folder: nothing in it may run
+    root.mkdir()
+    (root / "review_skill_before_use.py").write_text(
+        "import sys\nprint('ran', len(sys.stdin.read()))\n", encoding="utf-8")
+    command = load("plugin/hooks/hooks.json")["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(root))
+    if path_dirs:
+        env["PATH"] = os.pathsep.join([*map(str, path_dirs), env.get("PATH", "")])
+    return subprocess.run([sh, "-c", command], input='{"tool_name": "Skill"}', capture_output=True, text=True,
+                          encoding="utf-8", env=env, cwd=tmp_path, timeout=60)
+
+
+def test_the_hook_command_runs_the_script_once_with_the_payload(tmp_path: pathlib.Path) -> None:
+    done = _run_hook(tmp_path)
+    assert (done.returncode, done.stdout) == (0, "ran 22\n"), done.stderr
+    assert "pwned" not in done.stdout + done.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="fake interpreters on PATH need a shebang")
+def test_a_python3_that_fails_after_reading_the_payload_is_not_run_again(tmp_path: pathlib.Path) -> None:
+    import sys
+
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "python3").write_text('#!/bin/sh\n[ "$1" = "-c" ] && exit 0\ncat >/dev/null\nexit 1\n', encoding="utf-8")
+    (fake / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    for f in fake.iterdir():
+        f.chmod(0o755)
+    done = _run_hook(tmp_path, [fake])
+    assert (done.returncode, done.stdout) == (1, "")  # fails, so onFailure: block stops the skill
+
+
+@pytest.mark.skipif(os.name == "nt", reason="fake interpreters on PATH need a shebang")
+def test_a_python3_that_cannot_start_falls_back_to_python(tmp_path: pathlib.Path) -> None:
+    import sys
+
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "python3").write_text("#!/bin/sh\nexit 9009\n", encoding="utf-8")  # the Windows Store alias
+    (fake / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    for f in fake.iterdir():
+        f.chmod(0o755)
+    done = _run_hook(tmp_path, [fake])
+    assert (done.returncode, done.stdout) == (0, "ran 22\n"), done.stderr

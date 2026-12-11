@@ -749,11 +749,13 @@ def _inspect_one(target: pathlib.Path) -> dict:
     seen_domains: set = set()
     files = scanned = scanned_bytes = hashed = 0
     complete, scan_full = True, False
-    for path, kind, rel in entries:
-        shown = _show(rel, 40)
+    for _, kind, _ in entries:  # noted first: the time can run out before the loop reaches these entries
         if kind in ("truncated", "late"):  # the walk stopped there; what came before is still hashed
             notes.append("files after the first 10,000 entries" if kind == "truncated" else "files after the time ran out")
             complete = False
+    for path, kind, rel in entries:
+        shown = _show(rel, 40)
+        if kind in ("truncated", "late"):
             continue
         if kind == "unreadable":
             _record(digest, kind, rel)
@@ -776,7 +778,8 @@ def _inspect_one(target: pathlib.Path) -> dict:
                 continue
             links_read.append(shown)
             kind = "file" if path.suffix.lower() in TEXT_SUFFIXES else "other"
-        if out_of_time():
+        first = rel == "SKILL.md"  # read even when listing a huge folder used up the time, so the review says something
+        if out_of_time() and not first:
             notes.append(f"files after the first {files}: the check ran out of time")
             complete = False
             break
@@ -792,7 +795,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
                     h.update(chunk)
                     h_size += len(chunk)
                     hashed += len(chunk)
-                    if hashed > MAX_HASH_BYTES or out_of_time():
+                    if hashed > MAX_HASH_BYTES or out_of_time() and not first:
                         raise _OutOfBudget
         except _OutOfBudget:
             notes.append(f"files after the first {files}: over {MAX_HASH_BYTES // 1_000_000} MB, or out of time")
@@ -1048,24 +1051,46 @@ def summary(name: str, targets: list[pathlib.Path], info: dict, before: dict | N
     return "\n".join(lines)
 
 
+def _lock(fh) -> None:
+    """Hold the state lock until fh is closed: flock where there is one, else msvcrt (Windows), which waits up to
+    about 10 s. Without a lock two hooks at once could each drop the other's approval, which only asks again."""
+    try:
+        import fcntl
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        return
+    except ImportError:
+        pass
+    except OSError:
+        return
+    try:
+        import msvcrt
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)  # released when the file is closed
+    except (ImportError, OSError):
+        pass
+
+
 def _update(change) -> bool:
     """Read, change and write the state under a lock. Never raises: a state that cannot be written must not
     stop the prompt."""
     tmp = None
     try:
         STATE.parent.mkdir(parents=True, exist_ok=True)
-        with open(STATE.with_suffix(".lock"), "a") as lock:
-            try:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            except (ImportError, OSError):
-                pass  # Windows: no lock, the write below is still atomic
+        with open(STATE.with_suffix(".lock"), "a+b") as lock:
+            _lock(lock)
             state = _load(STATE)
             change(state)
             fd, tmp = tempfile.mkstemp(dir=STATE.parent, prefix="allowed.", suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(state, indent=2, sort_keys=True, ensure_ascii=True))
-            os.replace(tmp, STATE)
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, STATE)
+                    break
+                except PermissionError:  # Windows: another hook is reading the state right now
+                    if not WINDOWS or attempt == 19:
+                        raise
+                    time.sleep(0.05)
             tmp = None
         return True
     except Exception:

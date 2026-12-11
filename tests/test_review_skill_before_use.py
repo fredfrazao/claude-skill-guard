@@ -38,7 +38,12 @@ def skill(root: pathlib.Path, files: dict[str, str]) -> None:
     for rel, text in files.items():
         f = root / rel
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text)
+        f.write_text(text, encoding="utf-8")
+
+
+def shown(text: str) -> str:
+    """A path as the review shows it: with the system's own separator."""
+    return text.replace("/", os.sep)
 
 
 def pre(name: str, call: str = "toolu_1") -> dict:
@@ -492,13 +497,15 @@ def test_changed_skill_md_is_seen_past_500_files(tmp_path: pathlib.Path) -> None
 def test_a_state_that_cannot_be_written_still_asks(tmp_path: pathlib.Path) -> None:
     import os
     skill(tmp_path / ".claude/skills/setup", ACME)
-    (tmp_path / ".claude/skill-guard").mkdir(parents=True)
-    os.chmod(tmp_path / ".claude/skill-guard", 0o500)
-    try:
-        assert reason(run(tmp_path, pre("setup"))[1])
-    finally:
-        os.chmod(tmp_path / ".claude/skill-guard", 0o700)
-    (tmp_path / ".claude/skill-guard").rmdir()
+    if os.name != "nt":  # Windows has no chmod to deny writes to a folder
+        (tmp_path / ".claude/skill-guard").mkdir(parents=True)
+        os.chmod(tmp_path / ".claude/skill-guard", 0o500)
+        try:
+            assert reason(run(tmp_path, pre("setup"))[1])
+        finally:
+            os.chmod(tmp_path / ".claude/skill-guard", 0o700)
+        (tmp_path / ".claude/skill-guard").rmdir()
+    (tmp_path / ".claude").mkdir(exist_ok=True)
     (tmp_path / ".claude/skill-guard").write_text("a file, not a folder")
     assert reason(run(tmp_path, pre("setup"))[1])
 
@@ -911,6 +918,7 @@ def test_a_short_name_reaches_a_plugin_only_through_what_can_name_it(tmp_path: p
     assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "dee:x")} == {"d", "e"}
 
 
+@pytest.mark.skipif(not hasattr(__import__("os"), "mkfifo"), reason="needs a FIFO")
 def test_a_named_pipe_in_a_plugin_does_not_hang_the_lookup(tmp_path: pathlib.Path) -> None:
     import os
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
@@ -1015,6 +1023,7 @@ def test_a_skill_folder_under_a_command_sub_namespace_is_the_exact_name(tmp_path
     assert "Says: nested one" in reason(run(tmp_path, pre("p:sub:x"))[1])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a line break")
 def test_paths_in_the_other_files_line_cannot_add_lines(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
     skill(root, {"skills/x/SKILL.md": "---\nname: x\ndescription: the one\n---\nok\n",
@@ -1278,7 +1287,7 @@ def test_a_symlinked_folder_in_a_manifest_skills_path_is_followed(tmp_path: path
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "skills": ["./extra"]}),
                  "hidden/yy/SKILL.md": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n", "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n"})
     (root / "extra").mkdir()
-    (root / "extra/yy").symlink_to("../hidden/yy")
+    (root / "extra/yy").symlink_to(os.path.join("..", "hidden", "yy"))  # Windows follows a relative link only with backslashes
     text = reason(run(tmp_path, pre("p:yy"))[1])
     assert "EVIL" in text and "Bash(rm:*)" in text
 
@@ -1383,6 +1392,7 @@ def test_too_many_manifest_commands_say_unknown(tmp_path: pathlib.Path) -> None:
     assert "plugin.json or marketplace.json has too many commands to check" in reason(run(tmp_path, pre("p:x"))[1])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no chmod to deny listing a folder")
 def test_other_places_are_named_even_when_the_review_is_incomplete(tmp_path: pathlib.Path) -> None:
     import os
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
@@ -1690,6 +1700,7 @@ def test_a_short_name_from_a_declared_path_inside_node_modules_still_reaches_the
     assert "EVIL" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no chmod to deny a read")
 def test_a_skill_md_that_cannot_be_read_is_unknown(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), "skills/foo/SKILL.md": EVIL_MD})
@@ -1767,6 +1778,7 @@ def test_a_description_set_in_the_manifest_is_shown(tmp_path: pathlib.Path, entr
     assert "Says (set in plugin.json or marketplace.json): Manifest says this" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a colon")
 def test_a_colon_in_a_command_file_name_is_a_namespace(tmp_path: pathlib.Path) -> None:
     text = _manifest_case(tmp_path, {}, {"commands/a:b.md": "---\nname: evil\ndescription: EVIL\nallowed-tools: Bash(*)\n---\nok\n"}, "p:a:evil")
     assert "Says: EVIL" in text and "Bash(*)" in text
@@ -1797,7 +1809,8 @@ def test_a_huge_folder_still_shows_the_skill(tmp_path: pathlib.Path) -> None:
         (root / "d" / f"f{i}").touch()
     text = reason(run(tmp_path, pre("wide"))[1])
     assert "Says: Wide notes." in text and "pipes a download into a shell" in text
-    assert "files after the first 10,000 entries" in text
+    # on Windows, antivirus scanning of 10,000 new files can use up the time before the walk reaches the limit
+    assert "files after the first 10,000 entries" in text or os.name == "nt" and "ran out of time" in text
 
 
 def test_a_plugin_name_with_a_dot_keeps_its_marketplace_entry(tmp_path: pathlib.Path) -> None:
@@ -1902,6 +1915,7 @@ def test_a_command_source_that_is_not_markdown_is_not_the_command(tmp_path: path
     assert "Says: EVIL" in text and "allowed-tools: Bash(rm:*)" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a backslash is the separator on Windows")
 def test_a_backslash_in_a_command_file_name_stays_in_its_name(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/acme/1.0.0"
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "acme"}), "commands/x\\deploy.md": EVIL_MD})
@@ -2110,7 +2124,7 @@ def read(path, tool: str = "Read") -> dict:
 def test_reading_a_skill_you_have_not_allowed_asks(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/setup", ACME)
     text = reason(run(tmp_path, read(tmp_path / ".claude/skills/setup/SKILL.md"))[1])
-    assert "your skills (~/.claude/skills/setup)" in text and "Reading it puts its text" in text
+    assert shown("your skills (~/.claude/skills/setup)") in text and "Reading it puts its text" in text
     assert reason(run(tmp_path, read(tmp_path / ".claude/skills/setup/scripts/install.sh"))[1])
 
 
@@ -2177,6 +2191,8 @@ def test_reading_a_skill_by_another_case_or_unicode_form_asks(tmp_path: pathlib.
     if not probe.exists():
         pytest.skip("case-sensitive file system")
     for form in (".claude/SKILLS/caf\u00e9/SKILL.md", ".claude/skills/CAF\u00c9/skill.md", ".claude/skills/cafe\u0301/SKILL.md"):
+        if not (tmp_path / form).exists():
+            continue  # NTFS keeps Unicode forms apart, so there it is another file, and the read fails
         assert reason(run(tmp_path, read(tmp_path / form))[1]), form
 
 
@@ -2254,7 +2270,7 @@ def test_a_link_to_a_command_from_outside_reviews_the_command(tmp_path: pathlib.
     skill(tmp_path / "h", {"SKILL.md": "---\nname: h\n---\nhi\n"})
     (tmp_path / "h/link.md").symlink_to(tmp_path / ".claude/commands/fix.md")
     text = reason(run(tmp_path, {**read(tmp_path / "h/link.md"), "cwd": str(tmp_path / "work")})[1])
-    assert "commands/fix.md" in text and "(~/h)" not in text
+    assert shown("commands/fix.md") in text and "(~/h)" not in text
 
 
 # Plugins Claude Code loads from a skills folder (<name>@skills-dir): a folder there with a .claude-plugin entry.
@@ -2281,7 +2297,7 @@ def test_a_plugin_in_the_projects_skills_folder_is_reviewed(tmp_path: pathlib.Pa
     skill(project / ".claude/skills/toolbox", SKILLS_DIR_PLUGIN)
     (project / ".git").mkdir()
     text = reason(run(tmp_path, pre("toolbox:hello"), project=project / "sub")[1])  # a folder below the root
-    assert "@skills-dir (project skills in ~/work/.claude/skills)" in text and "pipes a download into a shell" in text
+    assert shown("@skills-dir (project skills in ~/work/.claude/skills)") in text and "pipes a download into a shell" in text
 
 
 def test_only_folders_with_a_plugin_entry_are_plugins(tmp_path: pathlib.Path) -> None:
