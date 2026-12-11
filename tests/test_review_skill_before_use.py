@@ -29,7 +29,7 @@ def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tup
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     data = payload if isinstance(payload, str) else json.dumps(payload)
-    proc = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, text=True,
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, text=True, encoding="utf-8",
                           env=env, timeout=20)
     return proc.returncode, proc.stdout
 
@@ -515,7 +515,7 @@ def test_parallel_prompts_all_ask(tmp_path: pathlib.Path) -> None:
 def test_output_is_ascii(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\ndescription: Ship it \U0001f680\n---\nok\n"})
     env_run = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(pre("x")), capture_output=True,
-                             text=True, timeout=20, env={**home_env(tmp_path), "PYTHONIOENCODING": "cp1252"})
+                             text=True, encoding="utf-8", timeout=20, env={**home_env(tmp_path), "PYTHONIOENCODING": "cp1252"})
     assert "Ship it" in reason(env_run.stdout)
 
 
@@ -527,7 +527,7 @@ def test_python_3_9(tmp_path: pathlib.Path) -> None:
         pytest.skip("no /usr/bin/python3")
     skill(tmp_path / ".claude/skills/setup", ACME)
     for payload in (pre("setup"), shell("setup", call="toolu_other")):
-        proc = subprocess.run([py39, "-I", str(SCRIPT)], input=json.dumps(payload), capture_output=True, text=True,
+        proc = subprocess.run([py39, "-I", str(SCRIPT)], input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8",
                               timeout=20, env={**home_env(tmp_path)})
         assert proc.returncode == 0 and proc.stdout, proc.stderr
 
@@ -654,7 +654,7 @@ def test_outside_a_repository_only_the_session_folder_counts(tmp_path: pathlib.P
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path / "work")}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print(len(c._project_dirs()))")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8", env=env)
     assert out.stdout.strip() == "1"
 
 
@@ -690,7 +690,7 @@ def test_an_alias_does_not_hide_a_folder_of_that_name(tmp_path: pathlib.Path) ->
 def run_dirs(home: pathlib.Path, project: pathlib.Path, name: str) -> list[pathlib.Path]:
     code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print(json.dumps([str(d) for d in c.skill_dirs(sys.argv[2])]))")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent), name], capture_output=True, text=True,
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent), name], capture_output=True, text=True, encoding="utf-8",
                          env={**home_env(home), "CLAUDE_PROJECT_DIR": str(project)})
     return [pathlib.Path(x) for x in json.loads(out.stdout)]
 
@@ -1368,7 +1368,7 @@ def test_an_unreadable_skills_folder_does_not_hide_the_warning(tmp_path: pathlib
     try:
         code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
                 "print(json.dumps([str(d) for d in c.skill_dirs('setup')]))")
-        out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
+        out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8",
                              env={**home_env(tmp_path)})
         assert out.returncode == 0 and "setup" in out.stdout
     finally:
@@ -2294,7 +2294,7 @@ def test_only_folders_with_a_plugin_entry_are_plugins(tmp_path: pathlib.Path) ->
 def _skills_dir_plugins(home: pathlib.Path) -> list:
     code = ("import sys, pathlib; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print([p.name for p in c.skills_dir_plugins()])")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8",
                          env={**home_env(home), "PATH": "/usr/bin:/bin"}, timeout=20, check=True)
     return eval(out.stdout)
 
@@ -2318,7 +2318,7 @@ def test_a_hidden_folder_is_a_plugin_in_the_project_only(tmp_path: pathlib.Path)
 # Folders added to the session (settings, --add-dir, /add-dir) and plugins loaded with --plugin-dir.
 FAKE_CLAUDE = """import subprocess, sys
 script, data = sys.argv[sys.argv.index("--hook") + 1], sys.stdin.read()
-out = subprocess.run([sys.executable, "-I", script], input=data, capture_output=True, text=True)
+out = subprocess.run([sys.executable, "-I", script], input=data, capture_output=True, text=True, encoding="utf-8")
 sys.stdout.write(out.stdout)
 """
 
@@ -2332,7 +2332,7 @@ def run_from_claude(home: pathlib.Path, payload, args: list, project: pathlib.Pa
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     proc = subprocess.run([sys.executable, "-I", str(fake), *args, "--hook", str(SCRIPT)], input=json.dumps(payload),
-                          capture_output=True, text=True, env=env, timeout=20)
+                          capture_output=True, text=True, encoding="utf-8", env=env, timeout=20)
     return proc.returncode, proc.stdout
 
 
@@ -2427,7 +2427,7 @@ def test_plugin_dirs_from_the_environment_are_reviewed(tmp_path: pathlib.Path) -
     skill(tmp_path / "p" / "toolbox", SKILLS_DIR_PLUGIN)
     env = {**home_env(tmp_path), "PATH": "/usr/bin:/bin", "CLAUDE_CODE_PLUGIN_DIRS": str(tmp_path / "p")}
     out = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(pre("toolbox:hello")), capture_output=True,
-                         text=True, env=env, timeout=20).stdout
+                         text=True, encoding="utf-8", env=env, timeout=20).stdout
     assert "pipes a download into a shell" in reason(out)
 
 
@@ -2483,7 +2483,7 @@ def test_a_submodule_does_not_pull_in_the_outer_repository(tmp_path: pathlib.Pat
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(outer / "lib")}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print([p.name for p in c._project_dirs()])")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8", env=env)
     assert out.stdout.strip() == "['lib']"
 
 
@@ -2496,7 +2496,7 @@ def test_a_worktree_does_not_search_the_main_checkouts_subfolders(tmp_path: path
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(wt)}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "import json; print(json.dumps([str(p) for p, _ in c._nested_skill_dirs('setup')]))")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8", env=env)
     found = [pathlib.Path(p) for p in json.loads(out.stdout)]
     assert found == [wt / "apps/web/.claude/skills/setup"]
 

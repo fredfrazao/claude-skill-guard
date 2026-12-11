@@ -24,7 +24,7 @@ def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tup
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     data = payload if isinstance(payload, str) else json.dumps(payload)
-    proc = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, text=True,
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, text=True, encoding="utf-8",
                           env=env, timeout=20)
     return proc.returncode, proc.stdout
 
