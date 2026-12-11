@@ -12,7 +12,9 @@ Small Claude Code hooks for skills you did not write:
 - **Block commands at load.** A skill can run shell commands while it loads (`` !`cmd` ``). They run only for a version you allowed.
 - **Warn about hidden instructions.** When a skill tells Claude to hide something from you, you get a warning.
 
-Site: [skillguard.fredfrazao.com](https://skillguard.fredfrazao.com), where you can [try it on a skill in your browser](https://skillguard.fredfrazao.com/#try) before you install it. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+Site: [skillguard.fredfrazao.com](https://skillguard.fredfrazao.com), where you can [try it on a skill in your browser](https://skillguard.fredfrazao.com/#try) before you install it. 
+
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ![Claude Code asking before it loads the acme-setup skill, with a summary of its scripts, domains, risky actions and hidden instructions](docs/ask.png)
 
@@ -47,7 +49,9 @@ Changed since you allowed it on 2026-12-03 (3ddc0faa335f -> 5d6bd8844c95):
 + can: sends data to a webhook (scripts/report.sh:2)
 ```
 
-The same review covers a skill you type as `/skill`, a subagent before it starts, and Claude reading a skill's files. A skill's load commands run only for a version you allowed. Skills under a trusted path in `~/.claude/skill-guard.json` are left alone.
+The same review covers a skill you type as `/skill`, a subagent before it starts, and Claude reading a skill's files.
+
+ A skill's load commands run only for a version you allowed. Skills under a trusted path in `~/.claude/skill-guard.json` are left alone.
 
 Every signal, every hook and every case: [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -67,9 +71,13 @@ The two work well together: one before you install a skill, the other every time
 - The hooks only read local files and make no network calls. Nothing in the skill is executed.
 - If the review fails, it still asks. If it crashes or times out, `onFailure: "block"` stops the call.
 - Where the checks stop early (very large skills, links to folders elsewhere, slow reads), that version is asked about each time.
-- The only files written are in `~/.claude/skill-guard/`. Every file the plugin reads and writes is listed in [plugin/README.md](plugin/README.md).
+- The only files written are in `~/.claude/skill-guard/`. 
 
-Where the checks stop: [docs/limits.md](docs/limits.md). Where skill-guard is heading: [ROADMAP.md](ROADMAP.md).
+Every file the plugin reads and writes is listed in [plugin/README.md](plugin/README.md).
+
+Where the checks stop: [docs/limits.md](docs/limits.md). 
+
+Where skill-guard is heading: [ROADMAP.md](ROADMAP.md).
 
 ## Development
 
@@ -78,7 +86,11 @@ python3 -m pip install pytest
 python3 -m pytest -q
 ```
 
-The plugin is the `plugin/` folder, and the repo root is the marketplace that points to it. The site's browser scanner (`web/scanner.js`) runs the same checks, with patterns generated from the Python scripts: after changing a pattern, run `python3 tools/export_patterns.py`. More in [CONTRIBUTING.md](CONTRIBUTING.md).
+The plugin is the `plugin/` folder, and the repo root is the marketplace that points to it. 
+
+The site's browser scanner (`web/scanner.js`) runs the same checks, with patterns generated from the Python scripts: after changing a pattern, run `python3 tools/export_patterns.py`. 
+
+More in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
