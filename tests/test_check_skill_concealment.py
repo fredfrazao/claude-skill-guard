@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -9,9 +10,17 @@ import pytest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "plugin" / "check_skill_concealment.py"
 
+def home_env(home) -> dict:
+    """An environment whose home folder is `home` on every OS: Python reads HOME on macOS and Linux, and
+    USERPROFILE on Windows, where it also needs SYSTEMROOT to start."""
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    env.update({k: os.environ[k] for k in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP") if k in os.environ})
+    return env
+
+
 
 def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tuple[int, str]:
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    env = {**home_env(home), "PATH": "/usr/bin:/bin"}
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     data = payload if isinstance(payload, str) else json.dumps(payload)

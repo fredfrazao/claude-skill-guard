@@ -7,10 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 15,
             "onFailure": "block"
           }
@@ -21,10 +19,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 15,
             "onFailure": "block"
           }
@@ -35,10 +31,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 15
           }
         ]
@@ -50,18 +44,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py\" || python \"${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py\"",
+            "shell": "bash",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 10
           }
         ]
@@ -71,10 +61,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 10
           }
         ]
@@ -85,18 +73,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py\" || python \"${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py\"",
+            "shell": "bash",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 15,
             "onFailure": "block"
           }
@@ -109,10 +93,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 15,
             "onFailure": "block"
           }
@@ -124,10 +106,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"
-            ],
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\" || python \"${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py\"",
+            "shell": "bash",
             "timeout": 10
           }
         ]

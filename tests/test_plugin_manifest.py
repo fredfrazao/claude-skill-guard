@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -9,6 +10,15 @@ PLUGIN = ROOT / "plugin"
 # full of the phrases and commands the guard looks for, stay outside.
 SHIPPED = {".claude-plugin/plugin.json", ".claude-plugin/icon.png", "hooks/hooks.json", "check_skill_concealment.py",
            "review_skill_before_use.py", "README.md", "LICENSE"}
+
+def script_of(hook: dict) -> list[str]:
+    """The script a plugin hook runs. Every hook is one bash command that tries python3, then python (Windows has
+    no python3 from python.org), with each placeholder in double quotes."""
+    assert hook["shell"] == "bash" and "args" not in hook
+    m = re.fullmatch(r'python3 "(\$\{CLAUDE_PLUGIN_ROOT\}/[a-z_]+\.py)" \|\| python "\1"', hook["command"])
+    assert m, hook["command"]
+    return [m.group(1)]
+
 
 
 def load(rel: str) -> dict:
@@ -49,8 +59,7 @@ def test_plugin_hooks_cover_both_events() -> None:
     assert hooks["PostToolUse"][0]["matcher"] == "Skill"
     for event in ("PostToolUse", "UserPromptExpansion"):
         hook = hooks[event][0]["hooks"][0]
-        assert hook["command"] == "python3"
-        assert hook["args"] == ["${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py"]
+        assert script_of(hook) == ["${CLAUDE_PLUGIN_ROOT}/check_skill_concealment.py"]
     assert (PLUGIN / "check_skill_concealment.py").is_file()
 
 
@@ -58,22 +67,22 @@ def test_plugin_hooks_ask_before_a_skill_loads() -> None:
     hooks = load("plugin/hooks/hooks.json")["hooks"]
     review = ["${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"]
     assert hooks["PreToolUse"][0]["matcher"] == "Skill"
-    assert hooks["PreToolUse"][0]["hooks"][0]["args"] == review
-    assert review in [h["args"] for h in hooks["PostToolUse"][0]["hooks"]]  # records the allowed version
-    typed = [h for h in hooks["UserPromptExpansion"][0]["hooks"] if h["args"] == review]  # a /skill you type
+    assert script_of(hooks["PreToolUse"][0]["hooks"][0]) == review
+    assert review in [script_of(h) for h in hooks["PostToolUse"][0]["hooks"]]  # records the allowed version
+    typed = [h for h in hooks["UserPromptExpansion"][0]["hooks"] if script_of(h) == review]  # a /skill you type
     assert typed and typed[0]["onFailure"] == "block" and "matcher" not in hooks["UserPromptExpansion"][0]
     agents = [e for k in ("PreToolUse", "PostToolUse") for e in hooks[k] if e["matcher"] == "Agent|Task"]
-    assert [e["hooks"][0]["args"] for e in agents] == [review, review]  # a subagent and the skills it preloads
+    assert [script_of(e["hooks"][0]) for e in agents] == [review, review]  # a subagent and the skills it preloads
     assert agents[0]["hooks"][0]["onFailure"] == "block"
     reads = [e for e in hooks["PreToolUse"] if e["matcher"] == "Read|Grep"]  # a skill's files, read before review
-    assert reads and reads[0]["hooks"][0]["args"] == review and "onFailure" not in reads[0]["hooks"][0]
+    assert reads and script_of(reads[0]["hooks"][0]) == review and "onFailure" not in reads[0]["hooks"][0]
     assert (PLUGIN / "review_skill_before_use.py").is_file()
 
 
 def test_plugin_hooks_block_unreviewed_shell_at_load() -> None:
     entry = load("plugin/hooks/hooks.json")["hooks"]["PreSkillShellCommand"][0]
     assert entry["matcher"] == "Bash|PowerShell"
-    assert entry["hooks"][0]["args"] == ["${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"]
+    assert script_of(entry["hooks"][0]) == ["${CLAUDE_PLUGIN_ROOT}/review_skill_before_use.py"]
 
 
 def test_changelog_and_readme_name_the_plugin_version() -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import pathlib
 import subprocess
@@ -14,9 +15,17 @@ sys.path.insert(0, str(SCRIPT.parent))
 import check_skill_concealment  # noqa: E402
 import review_skill_before_use  # noqa: E402
 
+def home_env(home) -> dict:
+    """An environment whose home folder is `home` on every OS: Python reads HOME on macOS and Linux, and
+    USERPROFILE on Windows, where it also needs SYSTEMROOT to start."""
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    env.update({k: os.environ[k] for k in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP") if k in os.environ})
+    return env
+
+
 
 def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tuple[int, str]:
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    env = {**home_env(home), "PATH": "/usr/bin:/bin"}
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     data = payload if isinstance(payload, str) else json.dumps(payload)
@@ -506,7 +515,7 @@ def test_parallel_prompts_all_ask(tmp_path: pathlib.Path) -> None:
 def test_output_is_ascii(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\ndescription: Ship it \U0001f680\n---\nok\n"})
     env_run = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(pre("x")), capture_output=True,
-                             text=True, timeout=20, env={"HOME": str(tmp_path), "PYTHONIOENCODING": "cp1252"})
+                             text=True, timeout=20, env={**home_env(tmp_path), "PYTHONIOENCODING": "cp1252"})
     assert "Ship it" in reason(env_run.stdout)
 
 
@@ -519,7 +528,7 @@ def test_python_3_9(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/setup", ACME)
     for payload in (pre("setup"), shell("setup", call="toolu_other")):
         proc = subprocess.run([py39, "-I", str(SCRIPT)], input=json.dumps(payload), capture_output=True, text=True,
-                              timeout=20, env={"HOME": str(tmp_path)})
+                              timeout=20, env={**home_env(tmp_path)})
         assert proc.returncode == 0 and proc.stdout, proc.stderr
 
 
@@ -682,7 +691,7 @@ def run_dirs(home: pathlib.Path, project: pathlib.Path, name: str) -> list[pathl
     code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print(json.dumps([str(d) for d in c.skill_dirs(sys.argv[2])]))")
     out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent), name], capture_output=True, text=True,
-                         env={"HOME": str(home), "CLAUDE_PROJECT_DIR": str(project)})
+                         env={**home_env(home), "CLAUDE_PROJECT_DIR": str(project)})
     return [pathlib.Path(x) for x in json.loads(out.stdout)]
 
 
@@ -1360,7 +1369,7 @@ def test_an_unreadable_skills_folder_does_not_hide_the_warning(tmp_path: pathlib
         code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
                 "print(json.dumps([str(d) for d in c.skill_dirs('setup')]))")
         out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
-                             env={"HOME": str(tmp_path)})
+                             env={**home_env(tmp_path)})
         assert out.returncode == 0 and "setup" in out.stdout
     finally:
         os.chmod(tmp_path / ".claude/skills/locked", 0o755)
@@ -2286,7 +2295,7 @@ def _skills_dir_plugins(home: pathlib.Path) -> list:
     code = ("import sys, pathlib; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print([p.name for p in c.skills_dir_plugins()])")
     out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
-                         env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, timeout=20, check=True)
+                         env={**home_env(home), "PATH": "/usr/bin:/bin"}, timeout=20, check=True)
     return eval(out.stdout)
 
 
@@ -2319,7 +2328,7 @@ def run_from_claude(home: pathlib.Path, payload, args: list, project: pathlib.Pa
     fake = home / "bin" / "claude"
     fake.parent.mkdir(parents=True, exist_ok=True)
     fake.write_text(FAKE_CLAUDE)
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    env = {**home_env(home), "PATH": "/usr/bin:/bin"}
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     proc = subprocess.run([sys.executable, "-I", str(fake), *args, "--hook", str(SCRIPT)], input=json.dumps(payload),
@@ -2416,7 +2425,7 @@ def test_plugin_dir_takes_a_plugin_without_a_manifest_and_a_marketplace(tmp_path
 
 def test_plugin_dirs_from_the_environment_are_reviewed(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / "p" / "toolbox", SKILLS_DIR_PLUGIN)
-    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "CLAUDE_CODE_PLUGIN_DIRS": str(tmp_path / "p")}
+    env = {**home_env(tmp_path), "PATH": "/usr/bin:/bin", "CLAUDE_CODE_PLUGIN_DIRS": str(tmp_path / "p")}
     out = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(pre("toolbox:hello")), capture_output=True,
                          text=True, env=env, timeout=20).stdout
     assert "pipes a download into a shell" in reason(out)
