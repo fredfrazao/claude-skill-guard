@@ -48,6 +48,8 @@ STATE = CLAUDE / "skill-guard" / "allowed.json"
 WINDOWS = os.name == "nt"  # every file passes X_OK there
 SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".zsh", ".fish", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua",
                    ".ps1", ".psm1", ".bat", ".cmd"}  # every one is also in CODE_SUFFIXES, so it is read
+RUNNABLE_SUFFIXES = {".exe", ".com", ".scr", ".dll", ".msi", ".vbs", ".vbe", ".wsf", ".jar", ".hta", ".lnk"}
+# Windows runs these by their suffix and has no execute bit, so there they count as scripts too (only hashed, not read)
 
 # What a skill can do, found by plain text matching over its files. Each entry: (label, pattern).
 # The line shown is where the match starts, or where group 1 starts when the pattern has one
@@ -804,7 +806,8 @@ def _inspect_one(target: pathlib.Path) -> dict:
         files += 1
         _record(digest, "file", rel, h.digest())
         # On Windows every file passes X_OK: there a script is known by its suffix or a #! line only.
-        if path.suffix.lower() in SCRIPT_SUFFIXES or head.startswith(b"#!") or (not WINDOWS and os.access(path, os.X_OK)):
+        runnable = path.suffix.lower() in RUNNABLE_SUFFIXES if WINDOWS else os.access(path, os.X_OK)
+        if path.suffix.lower() in SCRIPT_SUFFIXES or head.startswith(b"#!") or runnable:
             scripts.append(shown)
         if kind != "file":
             only_hashed.append(shown)
@@ -875,7 +878,7 @@ def inspect(targets) -> dict:
 
 def _load(path: pathlib.Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}

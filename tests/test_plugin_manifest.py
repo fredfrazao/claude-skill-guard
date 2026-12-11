@@ -12,13 +12,15 @@ SHIPPED = {".claude-plugin/plugin.json", ".claude-plugin/icon.png", "hooks/hooks
            "review_skill_before_use.py", "README.md", "LICENSE"}
 
 def script_of(hook: dict) -> list[str]:
-    """The script a plugin hook runs. Every hook is one bash command that tries python3, then python (Windows has
-    no python3 from python.org), with each placeholder in double quotes."""
+    """The script a plugin hook runs. Every hook is one shell command that picks python3 when it starts, else python
+    (python.org installs no python3 on Windows), without giving the probe the payload on stdin, then execs it once.
+    The plugin folder comes from the environment variable, so the shell never parses the path itself."""
     assert hook["shell"] == "bash" and "args" not in hook
-    m = re.fullmatch(r'python3 "(\$\{CLAUDE_PLUGIN_ROOT\}/[a-z_]+\.py)" \|\| python "\1"', hook["command"])
+    m = re.fullmatch(r"p=python3; python3 -c '' </dev/null >/dev/null 2>&1 \|\| p=python; "
+                     r'exec "\$p" "\$CLAUDE_PLUGIN_ROOT/(check_skill_concealment|review_skill_before_use)\.py"',
+                     hook["command"])
     assert m, hook["command"]
-    return [m.group(1)]
-
+    return ["${CLAUDE_PLUGIN_ROOT}/%s.py" % m.group(1)]
 
 
 def load(rel: str) -> dict:

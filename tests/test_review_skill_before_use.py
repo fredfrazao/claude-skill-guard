@@ -2596,7 +2596,15 @@ def test_a_plugin_agent_is_reviewed_with_its_plugin(tmp_path: pathlib.Path) -> N
 def test_on_windows_a_file_is_a_script_by_its_suffix_or_first_line(tmp_path: pathlib.Path, monkeypatch) -> None:
     root = tmp_path / "s"
     skill(root, {"SKILL.md": "x\n", "notes.txt": "y\n", "run": "#!/bin/sh\necho\n", "go.ps1": "Write-Host\n"})
+    (root / "tool.EXE").write_bytes(b"MZ\x90\x00")
     for f in root.iterdir():
         f.chmod(0o755)  # what os.access reports for every file on Windows
     monkeypatch.setattr(review_skill_before_use, "WINDOWS", True)
+    assert review_skill_before_use.inspect(root)["scripts"] == ["go.ps1", "run", "tool.EXE"]
+    if os.name == "nt":
+        return  # the rest needs an execute bit
+    monkeypatch.setattr(review_skill_before_use, "WINDOWS", False)
+    (root / "SKILL.md").chmod(0o644)
+    (root / "notes.txt").chmod(0o644)
+    (root / "tool.EXE").chmod(0o644)  # elsewhere an .exe is a script only by its execute bit
     assert review_skill_before_use.inspect(root)["scripts"] == ["go.ps1", "run"]
