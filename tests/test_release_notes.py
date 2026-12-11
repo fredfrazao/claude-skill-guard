@@ -76,11 +76,24 @@ def test_the_notes_are_the_changelog_section_with_install_and_hashes(tmp_path: p
 
 
 def test_the_notes_say_when_the_hook_entries_changed(tmp_path: pathlib.Path) -> None:
-    notes = rn.build_notes(make_repo(tmp_path), "2.0.0", "v1.9.0", set(rn.SCRIPTS) | {rn.HOOKS})
+    notes = rn.build_notes(make_repo(tmp_path), "2.0.0", "v1.9.0", set(rn.SCRIPTS) | {rn.MANUAL})
     assert "copy `check_skill_concealment.py` and `review_skill_before_use.py` again" in notes
-    assert "copy the hook entries from `plugin/hooks/hooks.json` again, because they changed." in notes
+    assert "copy the hook entries from the README's \"By hand\" section again, because they changed." in notes
 
 
 def test_the_notes_say_when_no_script_changed(tmp_path: pathlib.Path) -> None:
     notes = rn.build_notes(make_repo(tmp_path), "2.0.0", "v1.9.0", set())
     assert "the scripts are the same as in v1.9.0; the hook entries are the same as in v1.9.0." in notes
+
+
+def test_the_manual_entries_are_the_json_block_under_by_hand() -> None:
+    readme = "## Install\n```json\n{\"a\": 1}\n```\n### By hand\ntext\n```json\n{\"b\": 2}\n```\nafter\n"
+    assert rn.manual_entries(readme) == "```json\n{\"b\": 2}\n"
+    assert rn.manual_entries(readme.replace("after", "a new note")) == rn.manual_entries(readme)
+    with pytest.raises(RuntimeError):
+        rn.manual_entries("### By hand\nno block\n")
+
+
+def test_this_readme_has_manual_entries_that_run_the_copied_scripts() -> None:
+    entries = rn.manual_entries((rn.ROOT / "README.md").read_text(encoding="utf-8"))
+    assert "~/.claude/hooks/review_skill_before_use.py" in entries and "CLAUDE_PLUGIN_ROOT" not in entries

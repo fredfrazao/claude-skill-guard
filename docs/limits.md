@@ -28,18 +28,21 @@ What skill-guard does not cover, and where its checks stop. Wherever the checks 
 - File names and values in the prompt are cleaned of control characters, bidi marks and line separators.
 - The site reads `SKILL.md` by that exact name. On a Mac, Claude Code also opens a `skill.md`, so for such a skill the site can show no description.
 - A script is a file with a script suffix, one that starts with `#!`, or one marked executable. The site cannot see the executable mark or symlinks, so for those skills it can show another result.
+- On Windows, where every file looks executable, a script is known by its suffix (also `.exe`, `.dll`, `.vbs`, `.msi`, `.jar` and the like) or its `#!` line only.
 
 ## Symlinks
 
 - A symlink inside the skill is followed, and where it points is part of the hash. A symlink loop is not followed.
 - A symlink that leaves the skill to a file is reported. That file is read and hashed wherever it is, because Claude Code reads it too.
 - A link to a folder is followed when the folder is in the project, or under `skills`, `commands`, `agents`, `plugins/cache` or `plugins/marketplaces` in `~/.claude` (or `CLAUDE_CONFIG_DIR`). A link to any other folder, or to one that holds the skill, is reported and not read, so that version is asked about each time.
+- On Windows, a junction (`mklink /J`) is read as a folder of the skill, wherever it points, as Claude Code loads it. Its files are checked and hashed with the skill's.
 
 ## Time
 
 - The review stops reading after 4.5 seconds, within the 15-second hook timeout, also in the middle of a long file. It then says what it did not read.
 - Reading takes about 0.6 seconds per MB of text, so a skill with several MB of text runs out of time.
 - A file crafted to slow the checks down can make the hook time out. `onFailure: "block"` then stops the call.
+- On Windows, antivirus scanning can slow the first read of a large skill. It then runs out of time sooner and is asked about each time.
 
 ## Finding the skill
 
@@ -95,5 +98,5 @@ The summary is a text match, not a review:
 - A skill with `disable-model-invocation: true` cannot go through the prompt, because Claude cannot call it. You allow it by typing it twice.
 - A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
 - Opening a skill folder in Finder can add a `.DS_Store` file, which changes the SHA-256 too.
-- With `onFailure: "block"`, a missing `python3` blocks the Skill tool and every load command until it is fixed.
+- With `onFailure: "block"`, if neither `python3` nor `python` starts, or Git Bash is missing on Windows, the Skill tool and every load command are blocked until it is fixed.
 - Besides the allowed versions, `allowed.json` keeps the last 50 calls that were asked about, to match a load command and the approval to your answer.
