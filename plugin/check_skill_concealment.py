@@ -123,7 +123,7 @@ def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
     try:  # from Python 3.13 a loop resolves without an error, so ask the file system
         os.stat(path)
     except OSError as exc:
-        return exc.errno != errno.ELOOP
+        return exc.errno != errno.ELOOP and getattr(exc, "winerror", None) != 1921  # Windows: name cannot be resolved
     except ValueError:
         pass
     return True
@@ -1018,7 +1018,7 @@ def _plugin_may_answer(root: pathlib.Path, plugin: str, skill: str) -> bool:
             for p in ([v] if isinstance(v, str) else v if isinstance(v, list) else
                       [e.get("source") for e in v.values() if isinstance(e, dict)] if isinstance(v, dict) else []):
                 if isinstance(p, str):
-                    parts = pathlib.PurePosixPath(os.path.normpath(p)).parts
+                    parts = pathlib.PurePath(os.path.normpath(p)).parts  # on Windows normpath gives a backslash
                     named.add(parts[0] if parts else "")
     seen_dirs, seen = set(), 0
     for current, dirs, files in os.walk(root, followlinks=True):

@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO = "fredfrazao/claude-skill-guard"
 SITE = "https://skillguard.fredfrazao.com"
 SCRIPTS = ("plugin/check_skill_concealment.py", "plugin/review_skill_before_use.py")
-HOOKS = "plugin/hooks/hooks.json"
+MANUAL = "README.md#by-hand"  # the hook entries a manual install copies: the JSON block under "### By hand"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -69,12 +69,31 @@ def _changed(root: pathlib.Path, previous: str, path: str) -> bool:
     return r.returncode == 1
 
 
+def manual_entries(readme: str) -> str:
+    """The JSON hook entries of the README's manual install. The plugin's hooks.json is not what a manual install
+    uses: its commands need the plugin's folder."""
+    start = readme.find("### By hand")
+    block = readme.find("```json", start) if start >= 0 else -1
+    end = readme.find("```", block + len("```json")) if block >= 0 else -1
+    if end < 0:
+        raise RuntimeError("README.md has no JSON block under ### By hand")
+    return readme[block:end]
+
+
+def _manual_changed(root: pathlib.Path, previous: str) -> bool:
+    old = subprocess.run(["git", "show", f"{previous}:README.md"], cwd=root, capture_output=True, text=True,
+                         encoding="utf-8")
+    if old.returncode:
+        raise RuntimeError(f"git show {previous}:README.md failed")
+    return manual_entries(old.stdout) != manual_entries((root / "README.md").read_text(encoding="utf-8"))
+
+
 def sha256s(root: pathlib.Path) -> str:
     return "\n".join(f"{hashlib.sha256((root / s).read_bytes()).hexdigest()}  {s}" for s in SCRIPTS)
 
 
 def build_notes(root: pathlib.Path, version: str, previous: str, changed: set[str]) -> str:
-    """changed: the paths among SCRIPTS and HOOKS that differ from the previous tag."""
+    """changed: the paths among SCRIPTS, and MANUAL, that differ from the previous tag."""
     _, body = changelog_section(root, version)
     tag = f"v{version}"
     scripts = [pathlib.PurePosixPath(s).name for s in SCRIPTS if s in changed]
@@ -82,8 +101,8 @@ def build_notes(root: pathlib.Path, version: str, previous: str, changed: set[st
         by_hand = f"If you installed by hand, copy {' and '.join(f'`{s}`' for s in scripts)} again"
     else:
         by_hand = "If you installed by hand, the scripts are the same as in " + previous
-    if HOOKS in changed:
-        by_hand += f", and copy the hook entries from `{HOOKS}` again, because they changed."
+    if MANUAL in changed:
+        by_hand += ", and copy the hook entries from the README's \"By hand\" section again, because they changed."
     else:
         by_hand += f"; the hook entries are the same as in {previous}."
     return "\n".join([
@@ -121,7 +140,9 @@ def main(argv: list[str]) -> int:
         return 1 if problems else 0
     if argv[:1] == ["notes"] and len(argv) == 3:
         version, previous = argv[1], argv[2]
-        changed = {p for p in (*SCRIPTS, HOOKS) if _changed(ROOT, previous, p)}
+        changed = {p for p in SCRIPTS if _changed(ROOT, previous, p)}
+        if _manual_changed(ROOT, previous):
+            changed.add(MANUAL)
         sys.stdout.write(build_notes(ROOT, version, previous, changed))
         return 0
     print(__doc__, file=sys.stderr)

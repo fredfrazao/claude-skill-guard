@@ -40,7 +40,7 @@ def python_result(skill: pathlib.Path) -> dict:
 def js_result(skill: pathlib.Path) -> dict:
     assert NODE, "node is required in CI"
     out = subprocess.run([NODE, str(ROOT / "tools" / "parity_cli.js"), str(skill)],
-                         capture_output=True, text=True, timeout=30, check=True)
+                         capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
     return json.loads(out.stdout)
 
 
@@ -240,7 +240,7 @@ def test_signal_cases_in_the_browser(label: str) -> None:
               "process.stdout.write(JSON.stringify(JSON.parse(process.argv[3]).map((t) => re.test(t))));")
     out = subprocess.run([NODE, "-e", script, str(ROOT / "web" / "skill-guard-patterns.js"),
                           label, json.dumps([t for t, _ in CASES[label]])],
-                         capture_output=True, text=True, timeout=30, check=True)
+                         capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
     assert json.loads(out.stdout) == [want for _, want in CASES[label]]
 
 
@@ -273,7 +273,7 @@ def test_prototype_names_do_not_break_the_browser() -> None:
     script = ("const S = require(process.argv[1]); S.analyze([{path: 'SKILL.md', bytes: Buffer.from('x')},"
               "{path: 'constructor', bytes: Buffer.from('a')}, {path: '__proto__/toString', bytes: Buffer.from('b')}])"
               ".then((r) => process.stdout.write(String(r.files)));")
-    out = subprocess.run([NODE, "-e", script, str(ROOT / "web" / "scanner.js")], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([NODE, "-e", script, str(ROOT / "web" / "scanner.js")], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert out.stdout == "3", out.stderr
 
 

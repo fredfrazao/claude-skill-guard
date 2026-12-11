@@ -2,6 +2,19 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.11.1 (2026-12-11)
+
+Skill Guard now runs on Windows.
+
+- **Fixed: on Windows, every skill was blocked.** The hooks started `python3`, which python.org does not install there. They now start `python3` when it runs, else `python`, in `sh` on macOS and Linux and in Git Bash on Windows. Git for Windows is needed.
+- The interpreter is checked without the hook's input, and the script then runs once. A Python that crashes after reading the input fails the check, so the skill is still blocked.
+- The plugin's folder is read from an environment variable, so the shell never parses its path.
+- **Fixed: on Windows, a skill named in a plugin's `node_modules` path loaded without a prompt.** The manifest's path was split with `/` only, so the folder was skipped.
+- On Windows, a file counts as a script by its suffix, including `.exe`, `.dll`, `.vbs`, `.msi` and `.jar`, or its `#!` line, since every file there looks executable. A symlink loop is reported as a link out of the skill, as on macOS and Linux.
+- Two prompts at once no longer drop each other's approval on Windows: the list of allowed skills is locked there too.
+- In a huge folder, `SKILL.md` is read even when listing the folder used up the time, and the review says when the folder was cut at 10,000 entries.
+- The tests run on Windows in CI.
+
 ## 1.11.0 (2026-12-11)
 
 Skill Guard now reviews subagents, and the skills a worktree loads from the main checkout.

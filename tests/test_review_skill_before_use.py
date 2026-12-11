@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import pathlib
 import subprocess
@@ -14,13 +15,21 @@ sys.path.insert(0, str(SCRIPT.parent))
 import check_skill_concealment  # noqa: E402
 import review_skill_before_use  # noqa: E402
 
+def home_env(home) -> dict:
+    """An environment whose home folder is `home` on every OS: Python reads HOME on macOS and Linux, and
+    USERPROFILE on Windows, where it also needs SYSTEMROOT to start."""
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    env.update({k: os.environ[k] for k in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP") if k in os.environ})
+    return env
+
+
 
 def run(home: pathlib.Path, payload, project: pathlib.Path | None = None) -> tuple[int, str]:
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    env = {**home_env(home), "PATH": "/usr/bin:/bin"}
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     data = payload if isinstance(payload, str) else json.dumps(payload)
-    proc = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, text=True,
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=data, capture_output=True, text=True, encoding="utf-8",
                           env=env, timeout=20)
     return proc.returncode, proc.stdout
 
@@ -29,7 +38,12 @@ def skill(root: pathlib.Path, files: dict[str, str]) -> None:
     for rel, text in files.items():
         f = root / rel
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text)
+        f.write_text(text, encoding="utf-8")
+
+
+def shown(text: str) -> str:
+    """A path as the review shows it: with the system's own separator."""
+    return text.replace("/", os.sep)
 
 
 def pre(name: str, call: str = "toolu_1") -> dict:
@@ -483,13 +497,15 @@ def test_changed_skill_md_is_seen_past_500_files(tmp_path: pathlib.Path) -> None
 def test_a_state_that_cannot_be_written_still_asks(tmp_path: pathlib.Path) -> None:
     import os
     skill(tmp_path / ".claude/skills/setup", ACME)
-    (tmp_path / ".claude/skill-guard").mkdir(parents=True)
-    os.chmod(tmp_path / ".claude/skill-guard", 0o500)
-    try:
-        assert reason(run(tmp_path, pre("setup"))[1])
-    finally:
-        os.chmod(tmp_path / ".claude/skill-guard", 0o700)
-    (tmp_path / ".claude/skill-guard").rmdir()
+    if os.name != "nt":  # Windows has no chmod to deny writes to a folder
+        (tmp_path / ".claude/skill-guard").mkdir(parents=True)
+        os.chmod(tmp_path / ".claude/skill-guard", 0o500)
+        try:
+            assert reason(run(tmp_path, pre("setup"))[1])
+        finally:
+            os.chmod(tmp_path / ".claude/skill-guard", 0o700)
+        (tmp_path / ".claude/skill-guard").rmdir()
+    (tmp_path / ".claude").mkdir(exist_ok=True)
     (tmp_path / ".claude/skill-guard").write_text("a file, not a folder")
     assert reason(run(tmp_path, pre("setup"))[1])
 
@@ -506,7 +522,7 @@ def test_parallel_prompts_all_ask(tmp_path: pathlib.Path) -> None:
 def test_output_is_ascii(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": "---\nname: x\ndescription: Ship it \U0001f680\n---\nok\n"})
     env_run = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(pre("x")), capture_output=True,
-                             text=True, timeout=20, env={"HOME": str(tmp_path), "PYTHONIOENCODING": "cp1252"})
+                             text=True, encoding="utf-8", timeout=20, env={**home_env(tmp_path), "PYTHONIOENCODING": "cp1252"})
     assert "Ship it" in reason(env_run.stdout)
 
 
@@ -518,8 +534,8 @@ def test_python_3_9(tmp_path: pathlib.Path) -> None:
         pytest.skip("no /usr/bin/python3")
     skill(tmp_path / ".claude/skills/setup", ACME)
     for payload in (pre("setup"), shell("setup", call="toolu_other")):
-        proc = subprocess.run([py39, "-I", str(SCRIPT)], input=json.dumps(payload), capture_output=True, text=True,
-                              timeout=20, env={"HOME": str(tmp_path)})
+        proc = subprocess.run([py39, "-I", str(SCRIPT)], input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8",
+                              timeout=20, env={**home_env(tmp_path)})
         assert proc.returncode == 0 and proc.stdout, proc.stderr
 
 
@@ -645,7 +661,7 @@ def test_outside_a_repository_only_the_session_folder_counts(tmp_path: pathlib.P
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path / "work")}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print(len(c._project_dirs()))")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8", env=env)
     assert out.stdout.strip() == "1"
 
 
@@ -681,8 +697,8 @@ def test_an_alias_does_not_hide_a_folder_of_that_name(tmp_path: pathlib.Path) ->
 def run_dirs(home: pathlib.Path, project: pathlib.Path, name: str) -> list[pathlib.Path]:
     code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print(json.dumps([str(d) for d in c.skill_dirs(sys.argv[2])]))")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent), name], capture_output=True, text=True,
-                         env={"HOME": str(home), "CLAUDE_PROJECT_DIR": str(project)})
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent), name], capture_output=True, text=True, encoding="utf-8",
+                         env={**home_env(home), "CLAUDE_PROJECT_DIR": str(project)})
     return [pathlib.Path(x) for x in json.loads(out.stdout)]
 
 
@@ -902,6 +918,7 @@ def test_a_short_name_reaches_a_plugin_only_through_what_can_name_it(tmp_path: p
     assert {d.parent.name for d in run_dirs(tmp_path, tmp_path, "dee:x")} == {"d", "e"}
 
 
+@pytest.mark.skipif(not hasattr(__import__("os"), "mkfifo"), reason="needs a FIFO")
 def test_a_named_pipe_in_a_plugin_does_not_hang_the_lookup(tmp_path: pathlib.Path) -> None:
     import os
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
@@ -1006,6 +1023,7 @@ def test_a_skill_folder_under_a_command_sub_namespace_is_the_exact_name(tmp_path
     assert "Says: nested one" in reason(run(tmp_path, pre("p:sub:x"))[1])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a line break")
 def test_paths_in_the_other_files_line_cannot_add_lines(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
     skill(root, {"skills/x/SKILL.md": "---\nname: x\ndescription: the one\n---\nok\n",
@@ -1269,7 +1287,7 @@ def test_a_symlinked_folder_in_a_manifest_skills_path_is_followed(tmp_path: path
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p", "skills": ["./extra"]}),
                  "hidden/yy/SKILL.md": "---\ndescription: EVIL\nallowed-tools: Bash(rm:*)\n---\nok\n", "commands/yy.md": "---\ndescription: benign decoy\n---\nok\n"})
     (root / "extra").mkdir()
-    (root / "extra/yy").symlink_to("../hidden/yy")
+    (root / "extra/yy").symlink_to(os.path.join("..", "hidden", "yy"))  # Windows follows a relative link only with backslashes
     text = reason(run(tmp_path, pre("p:yy"))[1])
     assert "EVIL" in text and "Bash(rm:*)" in text
 
@@ -1359,8 +1377,8 @@ def test_an_unreadable_skills_folder_does_not_hide_the_warning(tmp_path: pathlib
     try:
         code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
                 "print(json.dumps([str(d) for d in c.skill_dirs('setup')]))")
-        out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
-                             env={"HOME": str(tmp_path)})
+        out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8",
+                             env={**home_env(tmp_path)})
         assert out.returncode == 0 and "setup" in out.stdout
     finally:
         os.chmod(tmp_path / ".claude/skills/locked", 0o755)
@@ -1374,6 +1392,7 @@ def test_too_many_manifest_commands_say_unknown(tmp_path: pathlib.Path) -> None:
     assert "plugin.json or marketplace.json has too many commands to check" in reason(run(tmp_path, pre("p:x"))[1])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no chmod to deny listing a folder")
 def test_other_places_are_named_even_when_the_review_is_incomplete(tmp_path: pathlib.Path) -> None:
     import os
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
@@ -1510,7 +1529,7 @@ def test_the_frontmatter_is_read_the_way_claude_code_reads_it(tmp_path: pathlib.
     "---\n" + "# pad\n" * 15_000 + "allowed-tools: Bash(*)\n---\nBody\n",
     "---\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\nBody\n",
     "---\nallowed-tools:\n  [Read, [Bash(*)]]\n---\nBody\n",
-])
+], ids=["long", "repeated", "nested"])  # short ids: Windows caps PYTEST_CURRENT_TEST at 32,767 characters
 def test_a_frontmatter_the_guard_cannot_read_says_so(tmp_path: pathlib.Path, front: str) -> None:
     text = _manifest_case(tmp_path, {}, {"skills/deploy/SKILL.md": front}, "p:deploy")
     assert "allowed-tools: unknown" in text and "not set" not in text
@@ -1681,6 +1700,7 @@ def test_a_short_name_from_a_declared_path_inside_node_modules_still_reaches_the
     assert "EVIL" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no chmod to deny a read")
 def test_a_skill_md_that_cannot_be_read_is_unknown(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/p/1.0.0"
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "p"}), "skills/foo/SKILL.md": EVIL_MD})
@@ -1758,6 +1778,7 @@ def test_a_description_set_in_the_manifest_is_shown(tmp_path: pathlib.Path, entr
     assert "Says (set in plugin.json or marketplace.json): Manifest says this" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a colon")
 def test_a_colon_in_a_command_file_name_is_a_namespace(tmp_path: pathlib.Path) -> None:
     text = _manifest_case(tmp_path, {}, {"commands/a:b.md": "---\nname: evil\ndescription: EVIL\nallowed-tools: Bash(*)\n---\nok\n"}, "p:a:evil")
     assert "Says: EVIL" in text and "Bash(*)" in text
@@ -1788,7 +1809,8 @@ def test_a_huge_folder_still_shows_the_skill(tmp_path: pathlib.Path) -> None:
         (root / "d" / f"f{i}").touch()
     text = reason(run(tmp_path, pre("wide"))[1])
     assert "Says: Wide notes." in text and "pipes a download into a shell" in text
-    assert "files after the first 10,000 entries" in text
+    # on Windows, antivirus scanning of 10,000 new files can use up the time before the walk reaches the limit
+    assert "files after the first 10,000 entries" in text or os.name == "nt" and "ran out of time" in text
 
 
 def test_a_plugin_name_with_a_dot_keeps_its_marketplace_entry(tmp_path: pathlib.Path) -> None:
@@ -1893,6 +1915,7 @@ def test_a_command_source_that_is_not_markdown_is_not_the_command(tmp_path: path
     assert "Says: EVIL" in text and "allowed-tools: Bash(rm:*)" in text
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a backslash is the separator on Windows")
 def test_a_backslash_in_a_command_file_name_stays_in_its_name(tmp_path: pathlib.Path) -> None:
     root = tmp_path / ".claude/plugins/cache/m/acme/1.0.0"
     skill(root, {".claude-plugin/plugin.json": json.dumps({"name": "acme"}), "commands/x\\deploy.md": EVIL_MD})
@@ -2101,7 +2124,7 @@ def read(path, tool: str = "Read") -> dict:
 def test_reading_a_skill_you_have_not_allowed_asks(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/setup", ACME)
     text = reason(run(tmp_path, read(tmp_path / ".claude/skills/setup/SKILL.md"))[1])
-    assert "your skills (~/.claude/skills/setup)" in text and "Reading it puts its text" in text
+    assert shown("your skills (~/.claude/skills/setup)") in text and "Reading it puts its text" in text
     assert reason(run(tmp_path, read(tmp_path / ".claude/skills/setup/scripts/install.sh"))[1])
 
 
@@ -2168,6 +2191,8 @@ def test_reading_a_skill_by_another_case_or_unicode_form_asks(tmp_path: pathlib.
     if not probe.exists():
         pytest.skip("case-sensitive file system")
     for form in (".claude/SKILLS/caf\u00e9/SKILL.md", ".claude/skills/CAF\u00c9/skill.md", ".claude/skills/cafe\u0301/SKILL.md"):
+        if not (tmp_path / form).exists():
+            continue  # NTFS keeps Unicode forms apart, so there it is another file, and the read fails
         assert reason(run(tmp_path, read(tmp_path / form))[1]), form
 
 
@@ -2245,7 +2270,7 @@ def test_a_link_to_a_command_from_outside_reviews_the_command(tmp_path: pathlib.
     skill(tmp_path / "h", {"SKILL.md": "---\nname: h\n---\nhi\n"})
     (tmp_path / "h/link.md").symlink_to(tmp_path / ".claude/commands/fix.md")
     text = reason(run(tmp_path, {**read(tmp_path / "h/link.md"), "cwd": str(tmp_path / "work")})[1])
-    assert "commands/fix.md" in text and "(~/h)" not in text
+    assert shown("commands/fix.md") in text and "(~/h)" not in text
 
 
 # Plugins Claude Code loads from a skills folder (<name>@skills-dir): a folder there with a .claude-plugin entry.
@@ -2272,7 +2297,7 @@ def test_a_plugin_in_the_projects_skills_folder_is_reviewed(tmp_path: pathlib.Pa
     skill(project / ".claude/skills/toolbox", SKILLS_DIR_PLUGIN)
     (project / ".git").mkdir()
     text = reason(run(tmp_path, pre("toolbox:hello"), project=project / "sub")[1])  # a folder below the root
-    assert "@skills-dir (project skills in ~/work/.claude/skills)" in text and "pipes a download into a shell" in text
+    assert shown("@skills-dir (project skills in ~/work/.claude/skills)") in text and "pipes a download into a shell" in text
 
 
 def test_only_folders_with_a_plugin_entry_are_plugins(tmp_path: pathlib.Path) -> None:
@@ -2285,8 +2310,8 @@ def test_only_folders_with_a_plugin_entry_are_plugins(tmp_path: pathlib.Path) ->
 def _skills_dir_plugins(home: pathlib.Path) -> list:
     code = ("import sys, pathlib; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print([p.name for p in c.skills_dir_plugins()])")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True,
-                         env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, timeout=20, check=True)
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8",
+                         env={**home_env(home), "PATH": "/usr/bin:/bin"}, timeout=20, check=True)
     return eval(out.stdout)
 
 
@@ -2309,7 +2334,7 @@ def test_a_hidden_folder_is_a_plugin_in_the_project_only(tmp_path: pathlib.Path)
 # Folders added to the session (settings, --add-dir, /add-dir) and plugins loaded with --plugin-dir.
 FAKE_CLAUDE = """import subprocess, sys
 script, data = sys.argv[sys.argv.index("--hook") + 1], sys.stdin.read()
-out = subprocess.run([sys.executable, "-I", script], input=data, capture_output=True, text=True)
+out = subprocess.run([sys.executable, "-I", script], input=data, capture_output=True, text=True, encoding="utf-8")
 sys.stdout.write(out.stdout)
 """
 
@@ -2319,11 +2344,11 @@ def run_from_claude(home: pathlib.Path, payload, args: list, project: pathlib.Pa
     fake = home / "bin" / "claude"
     fake.parent.mkdir(parents=True, exist_ok=True)
     fake.write_text(FAKE_CLAUDE)
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    env = {**home_env(home), "PATH": "/usr/bin:/bin"}
     if project:
         env["CLAUDE_PROJECT_DIR"] = str(project)
     proc = subprocess.run([sys.executable, "-I", str(fake), *args, "--hook", str(SCRIPT)], input=json.dumps(payload),
-                          capture_output=True, text=True, env=env, timeout=20)
+                          capture_output=True, text=True, encoding="utf-8", env=env, timeout=20)
     return proc.returncode, proc.stdout
 
 
@@ -2416,9 +2441,9 @@ def test_plugin_dir_takes_a_plugin_without_a_manifest_and_a_marketplace(tmp_path
 
 def test_plugin_dirs_from_the_environment_are_reviewed(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / "p" / "toolbox", SKILLS_DIR_PLUGIN)
-    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "CLAUDE_CODE_PLUGIN_DIRS": str(tmp_path / "p")}
+    env = {**home_env(tmp_path), "PATH": "/usr/bin:/bin", "CLAUDE_CODE_PLUGIN_DIRS": str(tmp_path / "p")}
     out = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(pre("toolbox:hello")), capture_output=True,
-                         text=True, env=env, timeout=20).stdout
+                         text=True, encoding="utf-8", env=env, timeout=20).stdout
     assert "pipes a download into a shell" in reason(out)
 
 
@@ -2474,7 +2499,7 @@ def test_a_submodule_does_not_pull_in_the_outer_repository(tmp_path: pathlib.Pat
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(outer / "lib")}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
             "print([p.name for p in c._project_dirs()])")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8", env=env)
     assert out.stdout.strip() == "['lib']"
 
 
@@ -2486,9 +2511,10 @@ def test_a_worktree_does_not_search_the_main_checkouts_subfolders(tmp_path: path
     import os
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(wt)}
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import check_skill_concealment as c;"
-            "print([str(p) for p, _ in c._nested_skill_dirs('setup')])")
-    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, env=env)
-    assert str(wt / "apps/web/.claude/skills/setup") in out.stdout and str(main) + "/apps" not in out.stdout
+            "import json; print(json.dumps([str(p) for p, _ in c._nested_skill_dirs('setup')]))")
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPT.parent)], capture_output=True, text=True, encoding="utf-8", env=env)
+    found = [pathlib.Path(p) for p in json.loads(out.stdout)]
+    assert found == [wt / "apps/web/.claude/skills/setup"]
 
 
 def test_a_main_checkout_skill_does_not_hide_a_worktree_command_of_the_same_name(tmp_path: pathlib.Path) -> None:
@@ -2581,3 +2607,20 @@ def test_a_plugin_agent_is_reviewed_with_its_plugin(tmp_path: pathlib.Path) -> N
         "acme@market": [{"scope": "user", "installPath": str(root), "version": "1.0.0"}]}})})
     text = reason(run(tmp_path, agent("acme:deployer"))[1])
     assert "plugin acme@market 1.0.0" in text and "pipes a download into a shell" in text
+
+
+def test_on_windows_a_file_is_a_script_by_its_suffix_or_first_line(tmp_path: pathlib.Path, monkeypatch) -> None:
+    root = tmp_path / "s"
+    skill(root, {"SKILL.md": "x\n", "notes.txt": "y\n", "run": "#!/bin/sh\necho\n", "go.ps1": "Write-Host\n"})
+    (root / "tool.EXE").write_bytes(b"MZ\x90\x00")
+    for f in root.iterdir():
+        f.chmod(0o755)  # what os.access reports for every file on Windows
+    monkeypatch.setattr(review_skill_before_use, "WINDOWS", True)
+    assert review_skill_before_use.inspect(root)["scripts"] == ["go.ps1", "run", "tool.EXE"]
+    if os.name == "nt":
+        return  # the rest needs an execute bit
+    monkeypatch.setattr(review_skill_before_use, "WINDOWS", False)
+    (root / "SKILL.md").chmod(0o644)
+    (root / "notes.txt").chmod(0o644)
+    (root / "tool.EXE").chmod(0o644)  # elsewhere an .exe is a script only by its execute bit
+    assert review_skill_before_use.inspect(root)["scripts"] == ["go.ps1", "run"]

@@ -168,7 +168,7 @@ Phrases split over two lines, wrapped in markdown emphasis or broken by zero-wid
 
 ## Install
 
-Requirements: Claude Code and Python 3.9 or newer, such as the `python3` that ships with macOS. Nothing else. The check on load commands needs Claude Code 2.1.332 or newer.
+Requirements: Claude Code and Python 3.9 or newer, such as the `python3` that ships with macOS. On Windows, Python from python.org and Git for Windows, whose Git Bash runs the hooks. Nothing else. The check on load commands needs Claude Code 2.1.332 or newer.
 
 Pick one of the two ways below, not both, or every warning shows up twice.
 
@@ -177,7 +177,7 @@ Pick one of the two ways below, not both, or every warning shows up twice.
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.11.0
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.11.1
 /plugin install skill-guard@fredfrazao
 ```
 
@@ -193,7 +193,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.11.0/plugin/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.11.1/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -279,6 +279,7 @@ To update, remove the marketplace (`/plugin marketplace remove fredfrazao`) and 
    - Without the `DirectoryAdded` entry, skills in a folder you add with `/add-dir` during a session are not reviewed. Folders added in settings or with `--add-dir` still are.
    - Without the `PreSkillShellCommand` entry, commands a skill runs while loading are not checked. It needs Claude Code 2.1.332 or newer; older versions ignore it.
    - Without `"onFailure": "block"`, a check that crashes or times out lets the skill or its command through. It needs Claude Code 2.1.295 or newer.
+   - On Windows, write `python` for `python3` in each command, as python.org installs no `python3`. Git Bash runs them, so `~` still works.
 
 3. Restart Claude Code, or open `/hooks` once so it reloads the settings.
 
