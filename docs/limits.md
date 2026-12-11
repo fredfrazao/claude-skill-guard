@@ -1,6 +1,7 @@
 # What skill-guard reads, and where it stops
 
-What skill-guard does not cover, and where its checks stop. Wherever the checks stop early, that version is asked about each time, because nothing unread is recorded as allowed.
+What skill-guard does not cover, and where its checks stop. <br>
+Wherever the checks stop early, that version is asked about each time, because nothing unread is recorded as allowed.
 
 ## What it does not do
 

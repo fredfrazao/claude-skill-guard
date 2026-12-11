@@ -1,6 +1,7 @@
 # Install by hand
 
-Use this instead of the plugin, not as well, or every warning shows up twice. Requirements are in the [README](../README.md#install).
+Use this instead of the plugin, not as well, or every warning shows up twice. <br>
+Requirements are in the [README](../README.md#install).
 
 1. Copy both scripts from a release tag (not `main`), and check them against the SHA-256 in the release notes:
 

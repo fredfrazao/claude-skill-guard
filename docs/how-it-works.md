@@ -1,6 +1,8 @@
 # How skill-guard works
 
-The details behind the [README](../README.md): what the review shows, when each hook runs, and what the concealment check looks for. Where the checks stop: [limits.md](limits.md).
+The details behind the [README](../README.md): what the review shows, when each hook runs, and what the concealment check looks for. 
+
+Where the checks stop: [limits.md](limits.md).
 
 ## Ask before a skill loads
 
@@ -59,13 +61,15 @@ The trusted paths live in an optional `~/.claude/skill-guard.json`:
 { "trusted_paths": ["~/code/my-skills"] }
 ```
 
-The allowed versions, and what each one could do, are kept in `~/.claude/skill-guard/allowed.json`. Delete an entry to be asked again.
+The allowed versions, and what each one could do, are kept in `~/.claude/skill-guard/allowed.json`. 
+
+Delete an entry to be asked again.
 
 The prompt still shows in auto mode. In a non-interactive run (`claude -p`) nobody can answer it, so Claude Code denies the call, and Claude gets the summary as the reason.
 
 ### When you type `/skill` yourself
 
-A skill you start with `/skill` or `/plugin:skill` never reaches the Skill tool, and Claude Code has no prompt for it. So the same script runs on `UserPromptExpansion` and, for a version you have not allowed, stops the command once and shows the same summary.
+A skill you start with `/skill` or `/plugin:skill` never reaches the Skill tool, and Claude Code has no prompt for it, so the same script runs on `UserPromptExpansion` and, for a version you have not allowed, stops the command once and shows the same summary.
 
 - Type the command again within 10 minutes, in the same session, to allow that version and run it. If the skill changed in between, you see the new summary instead.
 - A version you allowed before, from either path, runs straight away.
@@ -96,7 +100,7 @@ Allowing it records that version. A change to the agent or to a skill it preload
 
 ## Block commands at load
 
-A skill's `SKILL.md` can contain `` !`cmd` ``: Claude Code runs that command while the skill loads and puts its output in the skill. These commands do not go through `PreToolUse`, so the prompt above does not cover them.
+A skill's `SKILL.md` can contain `` !`cmd` ``: Claude Code runs that command while the skill loads and puts its output in the skill, These commands do not go through `PreToolUse`, so the prompt above does not cover them.
 
 The same script also runs on `PreSkillShellCommand` and lets a command run only when:
 
@@ -104,14 +108,17 @@ The same script also runs on `PreSkillShellCommand` and lets a command run only 
 - you allowed this exact version before;
 - or you just allowed it in the prompt for this same call.
 
-Otherwise the command does not run. The skill still loads, and Claude reads `[not run: blocked by hook: …]` with the reason in place of the output.
+Otherwise the command does not run.
+
+The skill still loads, and Claude reads `[not run: blocked by hook: …]` with the reason in place of the output.
 
 - Allow the skill in the prompt, or by typing `/skill` twice: from then on its commands run, on either path.
 - If the check fails or times out, the command does not run (`onFailure: "block"`).
 - If the skill's files cannot be found, its commands do not run.
 - Built-in commands such as `/security-review` are left alone.
 
-`PreSkillShellCommand` needs Claude Code 2.1.332 or newer. Older versions ignore the entry (`claude plugin validate` warns "unknown hook event; entry ignored at runtime"), so those commands run unchecked there.
+`PreSkillShellCommand` needs Claude Code 2.1.332 or newer. <br>
+Older versions ignore the entry (`claude plugin validate` warns "unknown hook event; entry ignored at runtime"), so those commands run unchecked there.
 
 ## Warn about hidden instructions
 
