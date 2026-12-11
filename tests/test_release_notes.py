@@ -42,6 +42,9 @@ def make_repo(root: pathlib.Path, version: str = "2.0.0", pin: str = "2.0.0", ch
         f"/plugin marketplace add fredfrazao/claude-skill-guard#v{pin}\n"
         f"https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v{pin}/plugin/$f\n")
     (root / "plugin/README.md").write_text(f"/plugin marketplace add fredfrazao/claude-skill-guard#v{pin}\n")
+    (root / "docs").mkdir()
+    (root / "docs/manual-install.md").write_text(
+        f"# Install by hand\nhttps://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v{pin}/plugin/$f\n")
     return root
 
 
@@ -78,7 +81,7 @@ def test_the_notes_are_the_changelog_section_with_install_and_hashes(tmp_path: p
 def test_the_notes_say_when_the_hook_entries_changed(tmp_path: pathlib.Path) -> None:
     notes = rn.build_notes(make_repo(tmp_path), "2.0.0", "v1.9.0", set(rn.SCRIPTS) | {rn.MANUAL})
     assert "copy `check_skill_concealment.py` and `review_skill_before_use.py` again" in notes
-    assert "copy the hook entries from the README's \"By hand\" section again, because they changed." in notes
+    assert "copy the hook entries from `docs/manual-install.md` again, because they changed." in notes
 
 
 def test_the_notes_say_when_no_script_changed(tmp_path: pathlib.Path) -> None:
@@ -87,13 +90,20 @@ def test_the_notes_say_when_no_script_changed(tmp_path: pathlib.Path) -> None:
 
 
 def test_the_manual_entries_are_the_json_block_under_by_hand() -> None:
-    readme = "## Install\n```json\n{\"a\": 1}\n```\n### By hand\ntext\n```json\n{\"b\": 2}\n```\nafter\n"
+    readme = "## Install\n```json\n{\"a\": 1}\n```\n# Install by hand\ntext\n```json\n{\"b\": 2}\n```\nafter\n"
     assert rn.manual_entries(readme) == "```json\n{\"b\": 2}\n"
     assert rn.manual_entries(readme.replace("after", "a new note")) == rn.manual_entries(readme)
     with pytest.raises(RuntimeError):
         rn.manual_entries("### By hand\nno block\n")
+    assert rn.manual_entries("### By hand\n```json\nx\n```\n") == "```json\nx\n"  # the README up to v1.11.1
 
 
-def test_this_readme_has_manual_entries_that_run_the_copied_scripts() -> None:
-    entries = rn.manual_entries((rn.ROOT / "README.md").read_text(encoding="utf-8"))
+def test_the_manual_install_has_entries_that_run_the_copied_scripts() -> None:
+    entries = rn.manual_entries((rn.ROOT / rn.MANUAL).read_text(encoding="utf-8"))
     assert "~/.claude/hooks/review_skill_before_use.py" in entries and "CLAUDE_PLUGIN_ROOT" not in entries
+
+
+def test_a_version_out_of_step_in_the_manual_install_is_refused(tmp_path: pathlib.Path) -> None:
+    root = make_repo(tmp_path)
+    (root / "docs/manual-install.md").write_text("# Install by hand\n.../claude-skill-guard/v1.9.0/plugin/$f\n")
+    assert any("docs/manual-install.md still pins v1.9.0" in p for p in rn.check(root, "2.0.0"))

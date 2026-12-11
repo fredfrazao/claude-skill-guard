@@ -20,7 +20,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO = "fredfrazao/claude-skill-guard"
 SITE = "https://skillguard.fredfrazao.com"
 SCRIPTS = ("plugin/check_skill_concealment.py", "plugin/review_skill_before_use.py")
-MANUAL = "README.md#by-hand"  # the hook entries a manual install copies: the JSON block under "### By hand"
+MANUAL = "docs/manual-install.md"  # the hook entries a manual install copies: its first JSON block
+MANUAL_BEFORE = "README.md"  # up to v1.11.1 they were under "### By hand" in the README
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -52,7 +53,7 @@ def check(root: pathlib.Path, version: str) -> list[str]:
         changelog_section(root, version)
     except ValueError as e:
         problems.append(str(e))
-    for name in ("README.md", "plugin/README.md"):
+    for name in ("README.md", "plugin/README.md", MANUAL):
         text = (root / name).read_text(encoding="utf-8")
         pins = set(re.findall(r"claude-skill-guard(?:#|/)v(\d+\.\d+\.\d+)", text))
         if not pins:
@@ -69,23 +70,24 @@ def _changed(root: pathlib.Path, previous: str, path: str) -> bool:
     return r.returncode == 1
 
 
-def manual_entries(readme: str) -> str:
-    """The JSON hook entries of the README's manual install. The plugin's hooks.json is not what a manual install
-    uses: its commands need the plugin's folder."""
-    start = readme.find("### By hand")
-    block = readme.find("```json", start) if start >= 0 else -1
-    end = readme.find("```", block + len("```json")) if block >= 0 else -1
+def manual_entries(text: str) -> str:
+    """The JSON hook entries of the manual install: the first JSON block after a heading that says "by hand".
+    The plugin's hooks.json is not what a manual install uses: its commands need the plugin's folder."""
+    head = re.search(r"^#+ .*\bby hand\b", text, re.M | re.I)
+    block = text.find("```json", head.end()) if head else -1
+    end = text.find("```", block + len("```json")) if block >= 0 else -1
     if end < 0:
-        raise RuntimeError("README.md has no JSON block under ### By hand")
-    return readme[block:end]
+        raise RuntimeError("no JSON block under a 'By hand' heading")
+    return text[block:end]
 
 
 def _manual_changed(root: pathlib.Path, previous: str) -> bool:
-    old = subprocess.run(["git", "show", f"{previous}:README.md"], cwd=root, capture_output=True, text=True,
-                         encoding="utf-8")
-    if old.returncode:
-        raise RuntimeError(f"git show {previous}:README.md failed")
-    return manual_entries(old.stdout) != manual_entries((root / "README.md").read_text(encoding="utf-8"))
+    for path in (MANUAL, MANUAL_BEFORE):  # an older tag kept them in the README
+        old = subprocess.run(["git", "show", f"{previous}:{path}"], cwd=root, capture_output=True, text=True,
+                             encoding="utf-8")
+        if old.returncode == 0:
+            return manual_entries(old.stdout) != manual_entries((root / MANUAL).read_text(encoding="utf-8"))
+    raise RuntimeError(f"{previous} has neither {MANUAL} nor {MANUAL_BEFORE}")
 
 
 def sha256s(root: pathlib.Path) -> str:
@@ -102,7 +104,7 @@ def build_notes(root: pathlib.Path, version: str, previous: str, changed: set[st
     else:
         by_hand = "If you installed by hand, the scripts are the same as in " + previous
     if MANUAL in changed:
-        by_hand += ", and copy the hook entries from the README's \"By hand\" section again, because they changed."
+        by_hand += f", and copy the hook entries from `{MANUAL}` again, because they changed."
     else:
         by_hand += f"; the hook entries are the same as in {previous}."
     return "\n".join([
