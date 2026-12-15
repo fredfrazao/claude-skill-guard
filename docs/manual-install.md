@@ -9,7 +9,7 @@ Requirements are in the [README](../README.md#install).
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.11.1/plugin/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.13.0/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```
@@ -37,7 +37,7 @@ Requirements are in the [README](../README.md#install).
            ]
          },
          {
-           "matcher": "Read|Grep",
+           "matcher": "Read|Grep|Glob|Bash|PowerShell",
            "hooks": [
              { "type": "command", "command": "python3 ~/.claude/hooks/review_skill_before_use.py", "timeout": 15 }
            ]
@@ -90,7 +90,7 @@ Requirements are in the [README](../README.md#install).
    - Without the `UserPromptExpansion` entries, skills you start yourself with `/` are neither reviewed nor checked for concealment phrases.
    - Without the `PreToolUse` entry you only get the warnings, never the prompt.
    - Without the `Agent|Task` entries, subagents and the skills they preload start without the prompt, and each allowed agent is asked about again.
-   - Without the `Read|Grep` entry, Claude can read a skill's files before you allow it. It has no `onFailure`: if the check cannot tell whether a file is a skill's, the read goes ahead.
+   - Without the `Read|Grep|Glob|Bash|PowerShell` entry, Claude can read a skill's files before you allow it. It has no `onFailure`: if the check cannot tell whether a file is a skill's, the read or the command goes ahead.
    - Without `review_skill_before_use.py` in `PostToolUse`, it asks every time.
    - Without the `DirectoryAdded` entry, skills in a folder you add with `/add-dir` during a session are not reviewed. Folders added in settings or with `--add-dir` still are.
    - Without the `PreSkillShellCommand` entry, commands a skill runs while loading are not checked. It needs Claude Code 2.1.332 or newer; older versions ignore it.

@@ -2171,13 +2171,124 @@ def test_a_synced_skill_file_asks(tmp_path: pathlib.Path) -> None:
     assert reason(run(tmp_path, read(tmp_path / ".claude/skills/synced/org/notes/SKILL.md"))[1])
 
 
-def test_grep_in_a_skill_asks_and_without_a_path_does_not(tmp_path: pathlib.Path) -> None:
+def test_grep_and_glob_in_a_skill_ask_also_without_a_path(tmp_path: pathlib.Path) -> None:
     skill(tmp_path / ".claude/skills/setup", ACME)
-    assert "Searching it" in reason(run(tmp_path, read(tmp_path / ".claude/skills/setup", "Grep"))[1])
-    no_path = {"hook_event_name": "PreToolUse", "tool_name": "Grep", "tool_input": {"pattern": "x"}}
-    assert run(tmp_path, no_path) == (0, "")
-    glob = {"hook_event_name": "PreToolUse", "tool_name": "Glob", "tool_input": {"path": str(tmp_path / ".claude/skills/setup")}}
-    assert run(tmp_path, glob) == (0, "")
+    where = tmp_path / ".claude/skills/setup"
+    assert "Searching it" in reason(run(tmp_path, read(where, "Grep"))[1])
+    work = tmp_path / "work"
+    work.mkdir()
+    no_path = {"hook_event_name": "PreToolUse", "tool_name": "Grep", "tool_input": {"pattern": "x"}, "cwd": str(where)}
+    assert "Searching it" in reason(run(tmp_path, no_path, project=work)[1])  # the working folder, moved into the skill
+    assert run(tmp_path, {**no_path, "cwd": str(work)}, project=work) == (0, "")
+    glob = {"hook_event_name": "PreToolUse", "tool_name": "Glob"}
+    for tool_input, cwd in (({"path": str(where), "pattern": "**/*"}, work),
+                            ({"pattern": str(where) + "/**/*.sh"}, work),
+                            ({"pattern": "scripts/*"}, where),
+                            ({"pattern": ".claude/skills/setup/*"}, tmp_path)):
+        assert "Listing it puts its file names" in reason(run(tmp_path, {**glob, "tool_input": tool_input, "cwd": str(cwd)}, project=work)[1]), tool_input
+    assert run(tmp_path, {**glob, "tool_input": {"pattern": "**/*.py"}, "cwd": str(work)}, project=work) == (0, "")
+    allow(tmp_path, "setup")
+    assert run(tmp_path, {**glob, "tool_input": {"path": str(where), "pattern": "*"}, "cwd": str(work)}, project=work) == (0, "")
+
+
+# Bash, PowerShell and the marketplaces' copies (1.13.0)
+
+def bash(command: str, cwd, tool: str = "Bash") -> dict:
+    return {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"command": command}, "cwd": str(cwd)}
+
+
+def test_a_command_that_names_a_skill_file_asks(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    work = tmp_path / "work"
+    work.mkdir()
+    where = tmp_path / ".claude/skills/setup"
+    for command in (f"cat {where}/SKILL.md", "head -n 5 ~/.claude/skills/setup/scripts/install.sh",
+                    'grep -r curl "$HOME/.claude/skills/setup"', "less ${HOME}/.claude/skills/setup/SKILL.md",
+                    "cd /tmp && cat ~/.claude/skills/setup/*", "x=$(cat ~/.claude/skills/setup/SKILL.md); echo $x",
+                    "wc -l <~/.claude/skills/setup/SKILL.md", "python3 tool.py --input=~/.claude/skills/setup/SKILL.md",
+                    "cat ~/.claude/skills/setup/SKILL.md 'unclosed"):
+        text = reason(run(tmp_path, bash(command, work), project=work)[1])
+        assert "Running this command on it puts its text" in text, command
+    assert reason(run(tmp_path, bash("cat SKILL.md", where), project=work)[1])  # a word that exists where it runs
+
+
+@pytest.mark.parametrize("command", [
+    "cat ~/.claude/skills/setup/SKILL.md " + "a" * 300,  # a word too long to be a file name
+    "echo " + "a" * 300 + " && cat ~/.claude/skills/setup/SKILL.md",
+    "echo $#; cat ~/.claude/skills/setup/SKILL.md", "cat a#b ~/.claude/skills/setup/SKILL.md",
+    "echo ${#PATH} ~/.claude/skills/setup/SKILL.md",
+    "echo " + "x" * 30_000 + "; cat ~/.claude/skills/setup/SKILL.md", "echo " + "x " * 700 + "; cat ~/.claude/skills/setup/SKILL.md",
+    " ".join(f"a/{i}" for i in range(60)) + " ~/.claude/skills/setup/SKILL.md",
+    "cat ~/.claude/skills/*/SKILL.md", "cat ~/.claude/skills/set*/SKILL.md", "cat ~/.claude/skills/s?tup/SKILL.md",
+    "cat ~/.claude/skills/[s]etup/SKILL.md", "cat ~/.claude/skills/{setup,x}/SKILL.md",
+    "cd ~/.claude/skills && cat setup/SKILL.md", "cd ~ && cat .claude/skills/setup/SKILL.md",
+    "bash -c 'cat ~/.claude/skills/setup/SKILL.md'", "eval \"cat ~/.claude/skills/setup/SKILL.md\"",
+    "python3 -c 'print(open(\"HOME/.claude/skills/setup/SKILL.md\").read())'",
+    "grep -f~/.claude/skills/setup/SKILL.md x", "cat ${HOME:?}/.claude/skills/setup/SKILL.md",
+    "cat ${CLAUDE_CONFIG_DIR:-~/.claude}/skills/setup/SKILL.md", "cat $CLAUDE_CONFIG_DIR/skills/setup/SKILL.md",
+])
+def test_ways_a_command_names_a_skill_file_all_ask(tmp_path: pathlib.Path, command: str) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    work = tmp_path / "work"
+    work.mkdir()
+    command = command.replace("HOME/", str(tmp_path) + "/")
+    assert reason(run(tmp_path, bash(command, work), project=work)[1]), command[:80]
+
+
+def test_a_command_that_names_no_skill_file_does_not_ask(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    work = tmp_path / "work"
+    skill(work, {"notes.md": "x"})
+    for command in ("git status", "cat notes.md", "ls ~/.claude", "find ~/.claude -name x", "ls ~", "git log origin/main",
+                    "grep -rn --include=*.md TODO .", "echo '# a comment' # another", "ls /", "jq . notes.md",
+                    "curl https://example.invalid/.claude/skills/setup/SKILL.md", "echo setup", "", "   "):
+        assert run(tmp_path, bash(command, work), project=work) == (0, ""), command
+    for bad in ({}, {"command": 3}, None, "x"):
+        assert run(tmp_path, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": bad}) == (0, "")
+
+
+def test_a_command_on_an_allowed_or_trusted_skill_does_not_ask(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    skill(tmp_path / ".claude/skills/other", {"SKILL.md": "---\nname: other\n---\nhi\n"})
+    work = tmp_path / "work"
+    work.mkdir()
+    allow(tmp_path, "setup")
+    assert run(tmp_path, bash("cat ~/.claude/skills/setup/SKILL.md", work), project=work) == (0, "")
+    # a second path, of a skill not allowed, still asks
+    assert reason(run(tmp_path, bash("cat ~/.claude/skills/setup/SKILL.md ~/.claude/skills/other/SKILL.md", work),
+                      project=work)[1])
+    (tmp_path / ".claude/skill-guard.json").write_text(json.dumps({"trusted_paths": [str(tmp_path / ".claude/skills")]}))
+    assert run(tmp_path, bash("cat ~/.claude/skills/other/SKILL.md", work), project=work) == (0, "")
+
+
+def test_powershell_that_names_a_skill_file_asks(tmp_path: pathlib.Path) -> None:
+    skill(tmp_path / ".claude/skills/setup", ACME)
+    work = tmp_path / "work"
+    work.mkdir()
+    where = tmp_path / ".claude/skills/setup/SKILL.md"
+    for command in (f"Get-Content '{where}'", f'Get-Content "{where}" | Select-Object -First 3', f"type {where};",
+                    "Get-Content $env:USERPROFILE/.claude/skills/setup/SKILL.md", "Get-Content -Path:~/.claude/skills/setup/SKILL.md",
+                    "gc,~/.claude/skills/setup/SKILL.md", "type %USERPROFILE%/.claude/skills/setup/SKILL.md"):
+        assert reason(run(tmp_path, bash(command, work, "PowerShell"), project=work)[1]), command
+    assert run(tmp_path, bash("Get-ChildItem", work, "PowerShell"), project=work) == (0, "")
+
+
+def test_reading_a_marketplace_copy_asks(tmp_path: pathlib.Path) -> None:
+    market = tmp_path / ".claude/plugins/marketplaces/m"
+    skill(market, {".claude-plugin/marketplace.json": "{}", "README.md": "hello",
+                   "plugins/acme/.claude-plugin/plugin.json": json.dumps({"name": "acme"}),
+                   "plugins/acme/skills/setup/SKILL.md": ACME["SKILL.md"],
+                   "plugins/loose/commands/fix.md": "fix it", "skills/solo/SKILL.md": "---\nname: solo\n---\nhi\n"})
+    text = reason(run(tmp_path, read(market / "plugins/acme/skills/setup/SKILL.md"))[1])
+    assert "a copy in the marketplace m (setup)" in text
+    assert reason(run(tmp_path, read(market / "plugins/loose/commands/fix.md"))[1])
+    assert reason(run(tmp_path, read(market / "skills/solo/SKILL.md"))[1])
+    assert "holds skill folders" in reason(run(tmp_path, read(market, "Grep"))[1])
+    assert run(tmp_path, read(market / "README.md")) == (0, "")
+    work = tmp_path / "work"
+    work.mkdir()
+    assert reason(run(tmp_path, bash("cat ~/.claude/plugins/marketplaces/m/plugins/acme/skills/setup/SKILL.md", work),
+                      project=work)[1])
 
 
 def test_reading_with_bad_input_does_not_ask(tmp_path: pathlib.Path) -> None:

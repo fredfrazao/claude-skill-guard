@@ -10,11 +10,11 @@ Wherever the checks stop early, that version is asked about each time, because n
 - A skill you type yourself (`/skill`) has no prompt in Claude Code. It is stopped once with the summary, and typing it again within 10 minutes in the same session is your yes.
 - So a typed skill you have not allowed stops in `claude -p`, where each run is a new session unless it resumes one. Without a session id, typing it again never allows it.
 - A typed skill that could not be read in full, or whose files are not found, runs once and is shown again next time. Its load commands may run for two minutes in that session.
-- Claude reading a skill's files with `Read` or `Grep` asks first, but the same text can still be read another way: `cat` in Bash, `Glob` for the names, or a `Grep` with no path.
-- A `Grep` over a folder that also holds the project folder or your home folder, such as `~`, is not asked about. A skill folder that holds either of them is not guarded on reads, so a project cannot make every read ask.
+- Claude reading a skill's files with `Read`, `Grep`, `Glob` or a command that names them asks first. A command that builds the path from pieces, or reaches the files through a variable or a script, is not caught.
+- A `Grep` over a folder that also holds the project folder or your home folder, such as `~`, is not asked about. Neither is a command over a folder that holds skills, such as `grep -r … ~/.claude`, so that `ls` and `find` there do not ask all day. A skill folder that holds either of them is not guarded on reads, so a project cannot make every read ask.
 - Skills your organisation manages are not checked on reads. A symlink deeper inside a commands folder is checked only through its path in that folder.
 - A skill folder that is a symlink makes reads of its target folder ask, by any path, since they are the skill's files.
-- That check covers the places skills load from. Copies elsewhere, such as a marketplace's own folder under `~/.claude/plugins/marketplaces`, or a skill nested in a project subfolder, are read without asking.
+- That check covers the places skills load from, and the marketplaces' copies in `~/.claude/plugins/marketplaces`, which ask on every read. Files outside `skills`, `commands` and `agents` of a copy with no `plugin.json`, and a skill nested in a project subfolder, are read without asking.
 - If that check cannot tell whether a path is a skill's, or times out, the read goes ahead: blocking every read would stop Claude working. Once it knows the skill, a failure asks.
 - A skill that cannot be read in full asks on every read, and each of those reads waits for the check, up to about 4.5 seconds.
 - `allowed.json` can be changed by any program running as you, including a skill that has Bash. It records what you allowed; it is not a lock.
@@ -97,7 +97,7 @@ The summary is a text match, not a review:
 ## Other cases
 
 - A skill with `disable-model-invocation: true` cannot go through the prompt, because Claude cannot call it. You allow it by typing it twice.
-- A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs.
+- A skill whose scripts write into its own folder (a cache, `__pycache__`) changes its SHA-256, so it is asked about again after it runs, also by each command that names its files.
 - Opening a skill folder in Finder can add a `.DS_Store` file, which changes the SHA-256 too.
 - With `onFailure: "block"`, if neither `python3` nor `python` starts, or Git Bash is missing on Windows, the Skill tool and every load command are blocked until it is fixed.
 - Besides the allowed versions, `allowed.json` keeps the last 50 calls that were asked about, to match a load command and the approval to your answer.

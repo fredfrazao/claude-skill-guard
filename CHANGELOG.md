@@ -2,6 +2,16 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.13.0 (2026-12-15)
+
+Skill Guard now asks before a command reads a skill's files.
+
+- **New: a Bash or PowerShell command that names a skill's file asks first**, as `Read` and `Grep` already did. That covers `cat`, `head`, `grep`, `less` and any other command. Each skill the command names is checked, so one you allowed does not let another through.
+- **New: `Glob` asks too**, by its path and its pattern. `Grep` and `Glob` without a path check the folder they search.
+- The marketplaces' own copies of plugins, in `~/.claude/plugins/marketplaces`, ask on every read.
+- The hook now runs before every Bash command, which adds about 0.1 seconds to each. If it cannot tell whether a path is a skill's, the command goes ahead.
+- The hook entry `Read|Grep` is now `Read|Grep|Glob|Bash|PowerShell`. If you installed by hand, copy the entries from `docs/manual-install.md` again.
+
 ## 1.11.1 (2026-12-11)
 
 Skill Guard now runs on Windows.

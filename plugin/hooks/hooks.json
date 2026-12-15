@@ -27,7 +27,7 @@
         ]
       },
       {
-        "matcher": "Read|Grep",
+        "matcher": "Read|Grep|Glob|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
