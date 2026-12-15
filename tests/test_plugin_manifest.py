@@ -79,7 +79,8 @@ def test_plugin_hooks_ask_before_a_skill_loads() -> None:
     agents = [e for k in ("PreToolUse", "PostToolUse") for e in hooks[k] if e["matcher"] == "Agent|Task"]
     assert [script_of(e["hooks"][0]) for e in agents] == [review, review]  # a subagent and the skills it preloads
     assert agents[0]["hooks"][0]["onFailure"] == "block"
-    reads = [e for e in hooks["PreToolUse"] if e["matcher"] == "Read|Grep"]  # a skill's files, read before review
+    reads = [e for e in hooks["PreToolUse"] if e["matcher"] == "Read|Grep|Glob|Bash|PowerShell"]  # a skill's files, read before review
+    # no onFailure: a crash there must not stop every read and every command
     assert reads and script_of(reads[0]["hooks"][0]) == review and "onFailure" not in reads[0]["hooks"][0]
     assert (PLUGIN / "review_skill_before_use.py").is_file()
 

@@ -31,6 +31,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -235,6 +236,11 @@ def _source(target: pathlib.Path) -> str:
         parts = real.relative_to(cache).parts  # <marketplace>/<plugin>/<version>/skills/<skill>
         return f"plugin {_show(parts[1], 40)}@{_show(parts[0], 40)} {_show(parts[2], 30)}"
     except (ValueError, IndexError):
+        pass
+    try:
+        market = real.relative_to((CLAUDE / "plugins" / "marketplaces").resolve()).parts[0]
+        return f"a copy in the marketplace {_show(market, 40)} ({_show(target.name, 40)})"
+    except (ValueError, IndexError, OSError):
         pass
     if target in skills_dir_plugins():  # a plugin Claude Code loads from a skills folder
         name = str(_manifest(target).get("name") or target.name)
@@ -1280,7 +1286,15 @@ def typed_command(payload: dict) -> None:
     _block_typed(body + "\n" + tail)
 
 
-READ_TOOLS = {"Read": "file_path", "Grep": "path"}
+READ_TOOLS = {"Read": "file_path", "Grep": "path", "Glob": "path"}
+SHELL_TOOLS = ("Bash", "PowerShell")
+_GLOB_CHARS = re.compile(r"[*?\[{]")
+_SHELL_VARS = re.compile(r"\$\{(HOME|USERPROFILE|CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|PWD)(?:[:?=+-][^}]*)?\}"
+                         r"|\$(?:env:)?(HOME|USERPROFILE|CLAUDE_CONFIG_DIR|CLAUDE_PROJECT_DIR|PWD)\b|%(USERPROFILE)%")
+# an absolute or ~ path anywhere in the text, also inside a quoted bash -c or python -c string
+_PATH_IN_TEXT = re.compile(r"(?:^|(?<=[\s'\"=(:,`;|&<>]))(~[^\s'\"`;|&()<>]*|/[^\s'\"`;|&()<>]+|[A-Za-z]:[\\/][^\s'\"`;|&()<>]*)")
+_PS_WORDS = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s;|&(),<>]+)")
+_CD = ("cd", "pushd", "chdir", "Set-Location", "sl", "Push-Location")
 AGENT_TOOLS = ("Agent", "Task")  # Task is the older name of the tool
 
 
@@ -1373,6 +1387,19 @@ def _owner(path: pathlib.Path, workdir: pathlib.Path):
     for root in roots:
         if holds(root):
             return root
+    markets = CLAUDE / "plugins" / "marketplaces"  # the marketplaces' own copies, which Claude Code does not load
+    key = _id(markets)
+    if holds(markets):
+        for chain in _forms(path):
+            ids_up = [_id(a) for a in chain]
+            if key not in ids_up:
+                continue
+            for here in chain[:ids_up.index(key)]:  # nearest first, up to <marketplace>
+                if (here / ".claude-plugin" / "plugin.json").is_file() or _skill_md(here) is not None:
+                    return here
+                if here.name in ("skills", "commands", "agents") and here.parent != markets:
+                    return here.parent
+            return "above" if path.is_dir() else None
     # a folder above them: ~/.claude, ~/.claude/plugins/cache/<marketplace>, a project's .claude
     here = _id(path)
     if here is not None and here not in home and path.is_dir():
@@ -1382,42 +1409,146 @@ def _owner(path: pathlib.Path, workdir: pathlib.Path):
     return None
 
 
+def _base(raw: str, cwd: pathlib.Path) -> pathlib.Path:
+    """The path a tool or command names, made absolute; for a glob pattern, the folder before its first wildcard."""
+    raw = raw.strip()
+    if WINDOWS and re.match(r"^/[A-Za-z]/", raw):
+        raw = raw[1] + ":" + raw[2:]  # Git Bash writes C:\ as /c/
+    raw = os.path.expanduser(raw)
+    m = _GLOB_CHARS.search(raw)
+    if m:
+        raw = raw[:m.start()]
+        raw = raw if raw.endswith(("/", os.sep)) else os.path.dirname(raw)
+    path = pathlib.Path(raw or ".")
+    return path if path.is_absolute() else cwd / path
+
+
+def _exists(path: pathlib.Path) -> bool:
+    try:
+        return path.exists()
+    except (OSError, ValueError):  # a name too long, or with a NUL
+        return False
+
+
+def _shell_paths(command: str, cwd: pathlib.Path, posix: bool) -> list:
+    """The paths a shell command names, as (path, has a wildcard): words with a separator or a ~, or that exist
+    where the command runs (following cd), after an =, a redirection, an option or quotes; and every absolute or
+    ~ path in the text, so a path inside a bash -c or python -c string counts too. The whole command is read.
+    A path put together from pieces, or kept in a variable, is not found (see Limits)."""
+    command = _SHELL_VARS.sub(lambda m: "~" if (m.group(1) or m.group(2) or "USERPROFILE") in ("HOME", "USERPROFILE")
+                              else str(CLAUDE) if (m.group(1) or m.group(2)) == "CLAUDE_CONFIG_DIR"
+                              else os.environ.get("CLAUDE_PROJECT_DIR") or str(cwd)
+                              if (m.group(1) or m.group(2)) == "CLAUDE_PROJECT_DIR" else str(cwd), command)
+    words = None
+    if posix:
+        try:
+            lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+            lex.whitespace_split, lex.commenters = True, ""  # $#, ${#x} and a#b are not comments
+            words = list(lex)
+        except ValueError:  # an unclosed quote
+            pass
+    if words is None:  # PowerShell, whose backslashes shlex would eat
+        words = [next(g for g in m.groups() if g is not None) for m in _PS_WORDS.finditer(command)]
+    out: list = []
+    seen: set = set()
+
+    def add(word: str, here: pathlib.Path) -> None:
+        try:
+            item = (_base(word, here), bool(_GLOB_CHARS.search(word)))
+        except (OSError, ValueError):
+            return
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+
+    here, previous = cwd, ""
+    for word in words:
+        word = re.sub(r"^\d*[<>]+&?", "", word.strip("`$()"))  # 2>file, <file
+        option = re.match(r"-{1,2}[A-Za-z][\w-]*[:=]?", word)
+        if option:
+            word = word[option.end():]  # -f~/x, --file=x, -Path:x
+        elif "=" in word and not word.startswith(("/", "~", ".")):
+            word = word.split("=", 1)[1]  # VAR=path
+        if previous in _CD and word and not _GLOB_CHARS.search(word):
+            try:
+                here = _base(word, here)
+            except (OSError, ValueError):
+                pass
+        previous = word if not option else ""
+        if not word or "://" in word:
+            continue
+        if any(c in word for c in ("/", os.sep, "~")) or _GLOB_CHARS.search(word) or _exists(here / word):
+            add(word, here)
+    for m in _PATH_IN_TEXT.finditer(command):
+        if "://" not in command[max(0, m.start() - 3):m.start() + 3]:
+            add(m.group(1), cwd)
+    return out
+
+
 def read_tool(payload: dict, tool: str) -> None:
-    """PreToolUse on Read or Grep: a file of a skill you have not allowed puts its text in front of Claude
-    without the review. Asks first, unless that version is allowed or under a trusted path. When the check cannot
-    tell whether the path is a skill's, the read goes ahead: blocking every read would stop Claude working."""
+    """PreToolUse on Read, Grep, Glob, Bash or PowerShell: a file of a skill you have not allowed puts its text
+    in front of Claude without the review. Asks first, unless that version is allowed or under a trusted path. When
+    the check cannot tell whether a path is a skill's, it goes ahead: blocking every read would stop Claude working."""
     tool_input = payload.get("tool_input")
-    raw = tool_input.get(READ_TOOLS[tool]) if isinstance(tool_input, dict) else None
-    if not isinstance(raw, str) or not raw.strip():
-        return  # Grep without a path searches the working folder: not looked at (see Limits)
+    if not isinstance(tool_input, dict):
+        return
     cwd = pathlib.Path(str(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
     project = pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)  # not the cwd, which Claude can move
     try:
-        path = pathlib.Path(os.path.expanduser(raw.strip()))
-        if not path.is_absolute():
-            path = cwd / path
-        target = _owner(path, project)
+        if tool in SHELL_TOOLS:
+            command = tool_input.get("command")
+            if not isinstance(command, str) or not command.strip():
+                return
+            paths = _shell_paths(command, cwd, posix=tool == "Bash")
+        elif tool == "Glob":
+            pattern, where = tool_input.get("pattern"), tool_input.get("path")
+            pattern = pattern.strip() if isinstance(pattern, str) else ""
+            where = where.strip() if isinstance(where, str) and where.strip() else str(cwd)
+            if os.path.isabs(os.path.expanduser(pattern)):
+                where, pattern = pattern, ""
+            paths = [(_base(os.path.join(os.path.expanduser(where), pattern) if pattern else where, cwd), True)]
+        else:
+            raw = tool_input.get(READ_TOOLS[tool])
+            if raw is None and tool == "Grep":
+                raw = str(cwd)  # Grep without a path searches the working folder
+            if not isinstance(raw, str) or not raw.strip():
+                return
+            path = pathlib.Path(os.path.expanduser(raw.strip()))
+            paths = [(path if path.is_absolute() else cwd / path, False)]
     except Exception:
         return
-    if target is None:
+    verb = {"Read": "Reading it", "Grep": "Searching it", "Glob": "Listing it"}.get(tool, "Running this command on it")
+    state, seen = None, []
+    for path, wildcard in paths:  # every skill the input names: one allowed does not let another through
+        if out_of_time():
+            _ask("skill-guard: this command names more paths than it could check in time, and some may be files "
+                 "of skills you have not allowed. Allow only if you trust it.")
+            return
+        try:
+            target = _owner(path, project)
+        except Exception:
+            continue  # cannot tell whether it is a skill's: the read goes ahead (see Limits)
+        if target is None or target in seen or target == "above" and tool in SHELL_TOOLS and not wildcard:
+            continue  # ls or find over ~/.claude would ask all day; cat ~/.claude/skills/*/SKILL.md does ask
+        seen.append(target)
+        if target == "above":
+            _ask(f"skill-guard: '{_show(str(path), 120)}' holds skill folders, and skills you have not allowed "
+                 f"may be among them. {verb} puts their text in front of Claude without the review. Allow only "
+                 "if you trust them.")
+            return
+        if _trusted(target):
+            continue
+        info = inspect(target)
+        state = _load(STATE) if state is None else state
+        if info["complete"] and any(isinstance(v, dict) and (v.get("sha") == info["sha"] or info["sha"] in (
+                v.get("parts") if isinstance(v.get("parts"), list) else []))
+                for k, v in state.items() if k not in (PENDING, ADDED_KEY)):
+            continue
+        _ask(f"skill-guard: '{_show(str(path), 120)}' is part of {_source(target)}, which you have not allowed "
+             f"(sha256 {info['sha'][:12]}). {verb} puts its {'file names' if tool == 'Glob' else 'text'} in "
+             "front of Claude without the review. Allow only if you trust it; each read asks again. To see what "
+             "the skill does and allow it, ask Claude to use it.")
         return
-    verb = "Reading" if tool == "Read" else "Searching"
-    if target == "above":
-        _ask(f"skill-guard: '{_show(str(path), 120)}' holds skill folders, and skills you have not allowed may be "
-             f"among them. {verb} it puts their text in front of Claude without the review. Allow only if you "
-             "trust them.")
-        return
-    if _trusted(target):
-        return
-    info = inspect(target)
-    state = _load(STATE)
-    if info["complete"] and any(isinstance(v, dict) and (v.get("sha") == info["sha"] or info["sha"] in (
-            v.get("parts") if isinstance(v.get("parts"), list) else [])) for k, v in state.items() if k not in (PENDING, ADDED_KEY)):
-        return
-    _ask(f"skill-guard: '{_show(str(path), 120)}' is part of {_source(target)}, which you have not allowed "
-         f"(sha256 {info['sha'][:12]}). {verb} it puts its text in front of Claude without the review. "
-         "Allow only if you trust it; each read asks again. To see what the skill does and allow it, "
-         "ask Claude to use it.")
 
 
 def main(payload: dict) -> None:
@@ -1434,7 +1565,7 @@ def main(payload: dict) -> None:
     if event == "UserPromptExpansion":
         typed_command(payload)
         return
-    if event == "PreToolUse" and payload.get("tool_name") in READ_TOOLS:
+    if event == "PreToolUse" and payload.get("tool_name") in (*READ_TOOLS, *SHELL_TOOLS):
         read_tool(payload, str(payload["tool_name"]))
         return
     if payload.get("tool_name") in AGENT_TOOLS:
@@ -1592,7 +1723,7 @@ if __name__ == "__main__":
             _ask(f"skill-guard could not check this agent ({type(exc).__name__}). Allow it only if you trust it.")
         elif _event == "PreToolUse" and _tool == "Skill":
             _ask(f"skill-guard could not check this skill ({type(exc).__name__}). Allow it only if you trust it.")
-        elif _event == "PreToolUse" and _tool in READ_TOOLS:
+        elif _event == "PreToolUse" and _tool in (*READ_TOOLS, *SHELL_TOOLS):
             _ask(f"skill-guard could not check this skill's file ({type(exc).__name__}). "
                  "Allow it only if you trust that skill.")
     sys.exit(0)

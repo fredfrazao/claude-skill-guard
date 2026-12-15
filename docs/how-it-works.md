@@ -79,9 +79,10 @@ A skill you start with `/skill` or `/plugin:skill` never reaches the Skill tool,
 
 ### When Claude reads a skill's files
 
-Claude can open a skill's files with `Read` or `Grep` instead of loading it, and their text reaches it without the review. So the same script also runs before `Read` and `Grep`, and asks first when the file belongs to a skill you have not allowed.
+Claude can open a skill's files with `Read`, `Grep`, `Glob` or a shell command instead of loading it, and their text reaches it without the review. So the same script also runs before those tools, and asks first when a file belongs to a skill you have not allowed.
 
 - It covers the places Claude Code loads skills from: your skills and commands, the project's, synced skills and installed plugins. Paths are matched by the folder itself, so another letter case or a symlink does not get around it.
+- A Bash or PowerShell command asks when it names a skill's file or folder, as a word, after `=` or a redirection, or with a wildcard. Each skill it names is checked. It runs before every command, which costs about 0.1 seconds.
 - A `Grep` on a folder that holds skills, such as `~/.claude` or a commands folder, asks too.
 - A version you allowed, or a skill under `trusted_paths`, is read without asking. Allowing a read records nothing, so each read asks again.
 - The prompt is short: it names the skill and its SHA-256. To see the full summary first, ask Claude to use the skill.
