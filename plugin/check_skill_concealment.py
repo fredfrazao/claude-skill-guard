@@ -31,6 +31,7 @@ import re
 import stat
 import sys
 import time
+import unicodedata
 
 HOME = pathlib.Path.home()
 CLAUDE = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
@@ -113,6 +114,11 @@ def decode(raw: bytes) -> str:
     """Bytes to text the same way as the browser: invalid bytes, U+FFFD and a leading BOM are dropped."""
     text = raw.decode("utf-8", errors="ignore").replace("\ufffd", "")
     return text[1:] if text.startswith("\ufeff") else text
+
+
+def normalize(text: str) -> str:
+    """NFKC, before any match: fullwidth letters, ligatures and mathematical letters become the plain ones."""
+    return text if unicodedata.is_normalized("NFKC", text) else unicodedata.normalize("NFKC", text)
 
 
 def _inside(path: pathlib.Path, root: pathlib.Path) -> bool:
@@ -1357,7 +1363,7 @@ def rel_name(path: pathlib.Path, target: pathlib.Path) -> str:
 
 def phrase_hits(rel: str, raw: bytes, suffix: str) -> list[str]:
     """'file:line "phrase"' for each concealment phrase in one file."""
-    text = _NOISE.sub("", decode(raw))
+    text = _NOISE.sub("", normalize(decode(raw)))
     starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
     flat = re.sub(r"\s", " ", text)  # same length: a phrase split over lines still matches
     pattern = PHRASES_CODE if suffix in CODE_SUFFIXES else PHRASES

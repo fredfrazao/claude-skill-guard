@@ -41,7 +41,7 @@ sys.dont_write_bytecode = True  # no __pycache__ beside the scripts: the plugin'
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, follows_out, out_of_time,
-    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, agent_bases, _agent_files, agent_fields, agent_targets, preloaded, _project_chain, _project_dirs, _skill_md, main_checkout, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
+    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, normalize, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, agent_bases, _agent_files, agent_fields, agent_targets, preloaded, _project_chain, _project_dirs, _skill_md, main_checkout, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -832,7 +832,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
         if len(head) == MAX_FILE_BYTES and h_size > MAX_FILE_BYTES:
             notes.append(f"{shown} (only its first 1 MB checked)")
             complete = False  # the rest was hashed but not checked: ask about this version each time
-        text = decode(head)
+        text = normalize(decode(head))
         if rel == "SKILL.md" and target.is_dir():
             text = _blank_name(text)
         if not _find_signals(text, shown, signals):

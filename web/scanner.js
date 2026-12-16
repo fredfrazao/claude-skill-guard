@@ -331,7 +331,7 @@
       var raw = f.bytes.subarray(0, P.maxFileBytes);
       total += raw.length;
       if (f.bytes.length > P.maxFileBytes) notes.push(show(f.path) + " (only its first 1 MB)");
-      var text = codePoints(decode(raw).replace(NOISE, ""));
+      var text = codePoints(decode(raw).normalize("NFKC").replace(NOISE, ""));
       var flat = text.replace(WS, " ");
       var pattern = CODE.has(suffix(f.path)) ? PHRASES_CODE : PHRASES;
       pattern.lastIndex = 0;
@@ -396,7 +396,7 @@
         notes.push(shown + " (only its first 1 MB checked)");
         complete = false;
       }
-      var text = codePoints(decode(raw));
+      var text = codePoints(decode(raw).normalize("NFKC"));
       if (f.path === "SKILL.md") text = blankName(text);
       SIGNALS.forEach(function (s) {
         if (seen.has(s.label)) return;

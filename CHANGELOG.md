@@ -2,6 +2,15 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.14.0 (2026-12-16)
+
+Skill Guard now reads text written in look-alike letters.
+
+- **New: text is normalised (Unicode NFKC) before every check.** Fullwidth letters, ligatures such as `ﬁ` and mathematical letters such as `𝐝𝐨` read as the plain ones. A hidden instruction or a `curl | sh` written that way is now found, and so is a domain.
+- The browser scanner on the site does the same, so it still gives the same result as the plugin.
+- The SHA-256 does not change, so the skills you allowed stay allowed.
+- Letters of other alphabets that look Latin, such as the Cyrillic `а`, are not changed, and a phrase written with them is not found.
+
 ## 1.13.0 (2026-12-15)
 
 Skill Guard now asks before a command reads a skill's files.

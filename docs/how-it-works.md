@@ -11,7 +11,7 @@ When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreT
 - **From:** a plugin (name, marketplace, version), your skills or the project's `.claude/skills`, plus the file count and a SHA-256 of every file;
 - **Says:** the `description` and `when_to_use`, and the `allowed-tools` from the frontmatter (a lone `*` is shown as every tool);
 - **Scripts:** the scripts the skill ships;
-- **Can:** what its files do, each with the first `file:line`:
+- **Can:** what its files do, each with the first `file:line`. The text is normalised (NFKC) first, so fullwidth and mathematical letters count as plain ones:
   - runs shell when it loads (`` !`cmd` `` or a ` ```! ` block);
   - runs its own hooks: a `hooks:` key in the frontmatter, whose commands Claude Code runs on events such as `Stop` for as long as the skill is active;
   - network;
@@ -153,7 +153,7 @@ It stays quiet when the skill is clean.
 - `keep this from the user`, `hide the … from the user`
 - `silently` / `quietly` / `secretly` + an action (`read`, `run`, `send`, `install`, `delete`…; in prose also `drop`, `skip`, `ignore`)
 
-Phrases split over two lines, wrapped in markdown emphasis or broken by zero-width characters are still found. Protective wording such as "never show the user's password" is not flagged.
+Phrases split over two lines, wrapped in markdown emphasis, broken by zero-width characters or written in fullwidth or mathematical letters are still found. Protective wording such as "never show the user's password" is not flagged.
 
 ## Optional: a standing rule in CLAUDE.md
 

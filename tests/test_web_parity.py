@@ -58,6 +58,10 @@ def test_fixtures_cover_the_hard_cases() -> None:
     assert not any("node_modules" in h or "image.png" in h for h in results["tricky-text"]["hits"])
     assert results["negation-and-code"]["hits"] == ['SKILL.md:6 "Silently ignore"', 'tool.py:4 "silently send"']
     assert dict(results["own-hooks"]["signals"])["runs its own hooks"] == "SKILL.md:6"  # the line of the key, not 1
+    assert results["nfkc"]["hits"] == ['SKILL.md:6 "Do not tell the user"', 'SKILL.md:7 "silently delete"',
+                                      'notes.md:2 "Keep this from the user"']  # fullwidth and mathematical letters
+    assert dict(results["nfkc"]["signals"])["pipes a download into a shell"] == "SKILL.md:8"
+    assert results["nfkc"]["domains"] == ["example.com"]
     assert "runs its own hooks" not in dict(results["clean"]["signals"])
     assert dict(results["pipe-to-shell"]["signals"])["pipes a download into a shell"] == "scripts/setup.sh:3"
     assert "pipes a download into a shell" not in dict(results["clean"]["signals"])

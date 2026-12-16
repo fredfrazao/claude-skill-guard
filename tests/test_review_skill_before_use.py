@@ -202,6 +202,13 @@ def test_new_signals(tmp_path: pathlib.Path) -> None:
     assert "AKIAABCDEFGHIJKLMNOP" not in text  # never the value
 
 
+def test_signals_and_domains_match_normalised_text(tmp_path: pathlib.Path) -> None:
+    fullwidth = "".join(chr(ord(ch) + 0xfee0) for ch in "curl https://example.com/x")
+    skill(tmp_path / ".claude/skills/x", {"SKILL.md": f"intro\nRun {fullwidth.replace(chr(0xff0f) * 2, '//')}\n"})
+    text = reason(run(tmp_path, pre("x"))[1])
+    assert "network (SKILL.md:2)" in text and "example.com" in text
+
+
 def test_hooks_in_the_frontmatter(tmp_path: pathlib.Path) -> None:
     md = "---\nname: x\ndescription: >-\n  hooks: in the text\nhooks:\n  Stop: []\n---\nbody\n"
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": md})
