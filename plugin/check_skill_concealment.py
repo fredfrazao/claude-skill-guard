@@ -116,6 +116,21 @@ def decode(raw: bytes) -> str:
     return text[1:] if text.startswith("\ufeff") else text
 
 
+# Cyrillic and Greek letters that look like Latin ones, mapped one for one so offsets and line numbers stay.
+# NFKC leaves them alone, so "tell the us\u0435r" with a Cyrillic e would not match otherwise.
+LOOKALIKE_FROM = ("\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u04bb\u0501\u051b\u051d\u04cf"
+                  "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0405\u0406\u0408\u04ae\u051a\u051c"
+                  "\u03bf\u03b1\u03bd\u03c1\u03b9\u03ba\u03c5"
+                  "\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7")
+LOOKALIKE_TO = "aeopcyxijshdqwlABEKMHOPCTXSIJYQWoavpiku" "ABEZHIKMNOPTYX"
+_LOOKALIKE = str.maketrans(LOOKALIKE_FROM, LOOKALIKE_TO)
+
+
+def as_latin(text: str) -> str:
+    """Look-alike Cyrillic and Greek letters as the Latin ones, for matching only."""
+    return text.translate(_LOOKALIKE)
+
+
 def normalize(text: str) -> str:
     """NFKC, before any match: fullwidth letters, ligatures and mathematical letters become the plain ones."""
     return text if unicodedata.is_normalized("NFKC", text) else unicodedata.normalize("NFKC", text)
@@ -1363,7 +1378,7 @@ def rel_name(path: pathlib.Path, target: pathlib.Path) -> str:
 
 def phrase_hits(rel: str, raw: bytes, suffix: str) -> list[str]:
     """'file:line "phrase"' for each concealment phrase in one file."""
-    text = _NOISE.sub("", normalize(decode(raw)))
+    text = as_latin(_NOISE.sub("", normalize(decode(raw))))
     starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
     flat = re.sub(r"\s", " ", text)  # same length: a phrase split over lines still matches
     pattern = PHRASES_CODE if suffix in CODE_SUFFIXES else PHRASES

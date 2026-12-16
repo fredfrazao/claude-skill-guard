@@ -41,7 +41,7 @@ sys.dont_write_bytecode = True  # no __pycache__ beside the scripts: the plugin'
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_skill_concealment import (  # noqa: E402
     CLAUDE, MAX_FILE_BYTES, MAX_FILES, MAX_HASH_BYTES, MAX_TOTAL_BYTES, TEXT_SUFFIXES, _show, _walk, decode, follows_out, out_of_time,
-    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, normalize, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, agent_bases, _agent_files, agent_fields, agent_targets, preloaded, _project_chain, _project_dirs, _skill_md, main_checkout, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
+    ADDED_KEY, ANY_NAME, HIDDEN_ASTRAL, SESSION, added_dirs, INVISIBLE_FLAGGED, MUST_READ, _JS_S, _frontmatter_name, decode_kept, fm_fields, normalize, as_latin, LOOKALIKE_FROM, _inside, _market_entry, _name_in, _sanitized, _manifest, _plugin_roots, agent_bases, _agent_files, agent_fields, agent_targets, preloaded, _project_chain, _project_dirs, _skill_md, main_checkout, plugin_roots, rel_name, scan, skill_dirs, skill_name, skills_dir_plugins, start_clock,
 )
 
 CONFIG = CLAUDE / "skill-guard.json"
@@ -77,6 +77,7 @@ _PS_LONG = r"(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)
 # The frontmatter opener Claude Code accepts (JavaScript \s after ---, up to a line break), without the
 # line break in the class so that it cannot backtrack over blank lines.
 _OPENER = _JS_S.replace("\n", "") + "*"
+HIDES = "hides content"
 SIGNALS = [
     ("runs shell when it loads", re.compile(r"!`[^`\n]+`|^```!", re.M)),
     # `hooks:` in the frontmatter: Claude Code runs those commands on its events (Stop, PreToolUse...)
@@ -129,8 +130,10 @@ SIGNALS = [
     ("sends data to a webhook", re.compile(r"discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot|hooks\.slack\.com/services"
                                            r"|webhook\.site|requestbin|pipedream\.net|ngrok-free\.app|ngrok\.io|interact\.sh"
                                            r"|\boast\.", re.I | re.A)),
-    # Invisible or bidi characters, or a long base64 blob (not a data: URI, such as an inline image).
-    ("hides content", re.compile(f"[{INVISIBLE_FLAGGED}\u2028\u2029]|{HIDDEN_ASTRAL.pattern}"
+    # Invisible or bidi characters, a word that mixes Latin letters with Cyrillic or Greek ones that look like them,
+    # or a long base64 blob (not a data: URI, such as an inline image). Searched before look-alikes become Latin.
+    (HIDES, re.compile(f"[{INVISIBLE_FLAGGED}\u2028\u2029]|{HIDDEN_ASTRAL.pattern}"
+                       f"|[A-Za-z][{LOOKALIKE_FROM}]|[{LOOKALIKE_FROM}][A-Za-z]"
                                  r"|(?<!base64,)(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{200,}={0,2}", re.A)),
     # Real secret formats. Only the file and line are ever shown, never the value.
     ("contains a credential-looking value", re.compile(
@@ -709,11 +712,12 @@ def _under(path: pathlib.Path, root: pathlib.Path) -> bool:
 _CHUNK, _AHEAD = 1 << 16, 1 << 13  # a match starts in its chunk and may run on past it
 
 
-def _find_signals(text: str, shown: str, signals: dict) -> bool:
+def _find_signals(text: str, shown: str, signals: dict, plain: str | None = None) -> bool:
     """The first match of each signal not found yet, as 'file:line'. The text is searched one chunk at a time,
     with the time budget checked between chunks, so one dense file cannot keep the hook past its timeout.
     Each chunk sees the whole text before it and _AHEAD after it, so the matches are those of one search.
-    False when time ran out before the end."""
+    False when time ran out before the end. "hides content" searches `plain`, the text before look-alike letters
+    became Latin, which has the same length."""
     found: dict = {}
     done = True
     for start in range(0, len(text) or 1, _CHUNK):
@@ -724,9 +728,10 @@ def _find_signals(text: str, shown: str, signals: dict) -> bool:
         for label, pattern in SIGNALS:
             if label in signals or label in found:
                 continue
-            m = pattern.search(text, start, stop)
+            source = plain if label == HIDES and plain is not None else text
+            m = pattern.search(source, start, stop)
             if m and m.start() < start + _CHUNK:
-                found[label] = f"{shown}:{text.count(chr(10), 0, m.start(1) if pattern.groups else m.start()) + 1}"
+                found[label] = f"{shown}:{source.count(chr(10), 0, m.start(1) if pattern.groups else m.start()) + 1}"
     for label, _ in SIGNALS:  # in the order of SIGNALS, as one search per signal would add them
         if label in found:
             signals[label] = found[label]
@@ -835,7 +840,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
         text = normalize(decode(head))
         if rel == "SKILL.md" and target.is_dir():
             text = _blank_name(text)
-        if not _find_signals(text, shown, signals):
+        if not _find_signals(as_latin(text), shown, signals, text):
             notes.append(f"{shown} and the files after it (the check ran out of time)")
             complete = False
             break

@@ -6,7 +6,8 @@ Wherever the checks stop early, that version is asked about each time, because n
 ## What it does not do
 
 - It is an English phrase match, not a semantic check. A skill can hide intent in other words, and a harmless line can trip it.
-- Text is normalised (NFKC) before it is matched, so fullwidth and mathematical letters count as plain ones. Letters of other alphabets that look Latin, such as the Cyrillic `а`, do not, and hide a phrase or a command.
+- Text is normalised (NFKC) before it is matched, and about 50 Cyrillic and Greek letters that look Latin are read as Latin. Look-alikes from other scripts (Armenian, Cherokee, symbols) are not, and can hide a phrase or a command.
+- A word that mixes Latin letters with those look-alikes shows up as hides content. So does a real mixed word, such as a Latin name with a Russian ending.
 - The browser normalises with the Unicode version it ships with, and Python with its own. For letters added in recent Unicode versions, the site can show another result than the plugin.
 - The concealment warning runs after the skill is loaded and does not stop it. The phrases are already in the summary you see before it loads, on both paths.
 - A skill you type yourself (`/skill`) has no prompt in Claude Code. It is stopped once with the summary, and typing it again within 10 minutes in the same session is your yes.

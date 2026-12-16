@@ -9,7 +9,7 @@ Skill Guard now reads text written in look-alike letters.
 - **New: text is normalised (Unicode NFKC) before every check.** Fullwidth letters, ligatures such as `ﬁ` and mathematical letters such as `𝐝𝐨` read as the plain ones. A hidden instruction or a `curl | sh` written that way is now found, and so is a domain.
 - The browser scanner on the site does the same, so it still gives the same result as the plugin.
 - The SHA-256 does not change, so the skills you allowed stay allowed.
-- Letters of other alphabets that look Latin, such as the Cyrillic `а`, are not changed, and a phrase written with them is not found.
+- **New: Cyrillic and Greek letters that look Latin**, such as the Cyrillic `е` in `usеr`, are read as the Latin ones in the checks. A word that mixes them with Latin letters shows up as hides content. Text written wholly in Russian or Greek is not flagged.
 
 ## 1.13.0 (2026-12-15)
 
