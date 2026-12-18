@@ -206,7 +206,7 @@ def test_signals_and_domains_match_normalised_text(tmp_path: pathlib.Path) -> No
     fullwidth = "".join(chr(ord(ch) + 0xfee0) for ch in "curl https://example.com/x")
     skill(tmp_path / ".claude/skills/x", {"SKILL.md": f"intro\nRun {fullwidth.replace(chr(0xff0f) * 2, '//')}\n"})
     text = reason(run(tmp_path, pre("x"))[1])
-    assert "network (SKILL.md:2)" in text and "example.com" in text
+    assert "network (SKILL.md:2)" in text and "Domains: example.com\n" in text
 
 
 def test_lookalike_letters_are_read_as_latin_and_flagged(tmp_path: pathlib.Path) -> None:
