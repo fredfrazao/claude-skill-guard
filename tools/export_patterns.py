@@ -103,6 +103,8 @@ def patterns() -> dict:
         "negated": rx(concealment._NEGATED),
         "noise": rx(concealment._NOISE),
         "hiddenAstral": rx(concealment.HIDDEN_ASTRAL),
+        "lookalikeFrom": concealment.LOOKALIKE_FROM,
+        "lookalikeTo": concealment.LOOKALIKE_TO,
         "signals": [{"label": label, **rx(p)} for label, p in review.SIGNALS],
         "domain": rx(review._DOMAIN),
         "fieldKey": rx(concealment._FIELD_KEY),

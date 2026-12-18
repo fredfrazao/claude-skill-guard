@@ -23,7 +23,7 @@ What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 In Claude Code, add this repo as a marketplace pinned to a release tag, then install the plugin:
 
 ```
-/plugin marketplace add fredfrazao/claude-skill-guard#v1.13.0
+/plugin marketplace add fredfrazao/claude-skill-guard#v1.14.0
 /plugin install skill-guard@fredfrazao
 ```
 

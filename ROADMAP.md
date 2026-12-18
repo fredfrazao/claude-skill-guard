@@ -6,7 +6,7 @@ The themes below are in no particular order, and none of them has a date.
 
 This is a direction, not a commitment. If something here matters to you, or is missing, [open an issue](https://github.com/fredfrazao/claude-skill-guard/issues).
 
-**Last reviewed:** 2026-12-15
+**Last reviewed:** 2026-12-18
 
 ## What stays the same
 
@@ -22,7 +22,6 @@ Ways a skill can still reach Claude without the prompt, most of them listed in [
 
 ## Better detection and reading
 
-- Text is normalised before matching (Unicode NFKC).
 - Code saved to a file and run later in the same script, such as `base64 -d > f` and then `sh f`.
 - A faster scan, so that larger skills are read in full instead of being asked about each time.
 - Concealment phrases in Portuguese, Spanish, French and German, each with its own patterns rather than translations.

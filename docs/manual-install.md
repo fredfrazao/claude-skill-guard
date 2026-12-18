@@ -9,7 +9,7 @@ Requirements are in the [README](../README.md#install).
    mkdir -p ~/.claude/hooks
    for f in check_skill_concealment.py review_skill_before_use.py; do
      curl -fsSL -o ~/.claude/hooks/$f \
-       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.13.0/plugin/$f
+       https://raw.githubusercontent.com/fredfrazao/claude-skill-guard/v1.14.0/plugin/$f
    done
    shasum -a 256 ~/.claude/hooks/*.py
    ```

@@ -24,6 +24,10 @@
   var NEGATED = rx(P.negated);
   var NOISE = rx(P.noise, "g");
   var HIDDEN_ASTRAL = rx(P.hiddenAstral, "g");
+  // as_latin(): look-alike Cyrillic and Greek letters as the Latin ones, one for one.
+  var LOOKALIKE = new Map(Array.from(P.lookalikeFrom).map(function (ch, i) { return [ch, P.lookalikeTo[i]]; }));
+  var LOOKALIKE_RE = new RegExp("[" + P.lookalikeFrom + "]", "g");
+  function asLatin(text) { return text.replace(LOOKALIKE_RE, function (ch) { return LOOKALIKE.get(ch); }); }
   var SIGNALS = P.signals.map(function (s) { return { label: s.label, re: rx(s) }; });
   var DOMAIN = rx(P.domain, "g");
   var FIELD_KEY = new RegExp("^(?:" + P.fieldKey.source + ")", P.fieldKey.flags);  // Python re.match
@@ -331,7 +335,7 @@
       var raw = f.bytes.subarray(0, P.maxFileBytes);
       total += raw.length;
       if (f.bytes.length > P.maxFileBytes) notes.push(show(f.path) + " (only its first 1 MB)");
-      var text = codePoints(decode(raw).replace(NOISE, ""));
+      var text = asLatin(codePoints(decode(raw).normalize("NFKC").replace(NOISE, "")));
       var flat = text.replace(WS, " ");
       var pattern = CODE.has(suffix(f.path)) ? PHRASES_CODE : PHRASES;
       pattern.lastIndex = 0;
@@ -396,14 +400,16 @@
         notes.push(shown + " (only its first 1 MB checked)");
         complete = false;
       }
-      var text = codePoints(decode(raw));
+      var text = codePoints(decode(raw).normalize("NFKC"));
       if (f.path === "SKILL.md") text = blankName(text);
+      var latin = asLatin(text);
       SIGNALS.forEach(function (s) {
         if (seen.has(s.label)) return;
-        var m = s.re.exec(text);
+        var source = s.label === "hides content" ? text : latin;  // before look-alikes become Latin
+        var m = s.re.exec(source);
         // Like Python's m.start(1) when the pattern has a group, which always ends the match.
         var at = m && m.length > 1 && m[1] != null ? m.index + m[0].length - m[1].length : m && m.index;
-        if (m) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(text, at)]); }
+        if (m) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(source, at)]); }
       });
       DOMAIN.lastIndex = 0;
       var d;
