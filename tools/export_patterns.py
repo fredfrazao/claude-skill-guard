@@ -107,6 +107,8 @@ def patterns() -> dict:
         "lookalikeTo": concealment.LOOKALIKE_TO,
         "signals": [{"label": label, **rx(p)} for label, p in review.SIGNALS],
         "domain": rx(review._DOMAIN),
+        "saves": [rx(p) for p in review._SAVES],
+        "runsFile": [rx(p) for p in review._RUNS_FILE],
         "fieldKey": rx(concealment._FIELD_KEY),
         "jsWhitespace": "".join(sorted(concealment._JS_WS)),
         "nameOpen": rx(review._NAME_OPEN),

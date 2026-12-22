@@ -2,6 +2,15 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
+## 1.15.0 (2026-12-22)
+
+Skill Guard now finds code that is downloaded or decoded to a file and run later.
+
+- **New: a file saved from a download or a decoding and run further down the same file** shows up as runs downloaded or decoded code. That covers `curl -o f` and `curl -O`, `wget`, `> f` after `curl` or `base64 -d`, PowerShell `-OutFile`, `DownloadFile` and `WriteAllBytes` of base64, and Python `urlretrieve`. It is then run with `sh`, `bash`, `source`, `python3`, `./f`, `& f`, `Start-Process`, `iex (Get-Content f)` or `exec(open(f).read())`.
+- The prompt shows the line that runs the file.
+- A file that is only saved, or used as data (`jq`, `cat`, `open`), is not flagged.
+- The browser scanner on the site finds the same.
+
 ## 1.14.0 (2026-12-18)
 
 Skill Guard now reads text written in look-alike letters.

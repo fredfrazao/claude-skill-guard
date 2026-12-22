@@ -141,6 +141,82 @@ SIGNALS = [
         r"|\bgithub_pat_[A-Za-z0-9_]{60,}|\bxox[baprs]-[A-Za-z0-9-]{10,}"
         r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----" + _S + r"+[A-Za-z0-9+/=]{40,}", re.A)),
 ]
+RUNS_CODE = "runs downloaded or decoded code"
+# Code saved to a file and run later in the same file: `curl -o f URL` or `base64 -d > f`, then `sh f`.
+# The one group of each pattern is the file; a save and a run match when the file's last part is the same.
+_F = r"""("[^"\n]{1,200}"|'[^'\n]{1,200}'|[^ \t\r\n;|&<>()'"`]{1,200})"""
+_URL_NAME = r"""https?://[^ \t\r\n'"<>()]{0,300}?/([^/ \t\r\n?#'"<>();|&]{1,200})(?=[ \t\r\n'"?#);|&]|$)"""
+_SAVES = [re.compile(p, re.A) for p in (
+    r"(?<![\w.-])curl(?:\.exe)?\b[^\n;|&]{0,300}?[ \t](?:-[A-Za-z]*o[ \t]*|--output(?:[ \t]+|=))" + _F,
+    r"(?<![\w.-])curl(?:\.exe)?\b[^\n;|&]{0,300}?[ \t](?:-[A-Za-z]*O\b|--remote-name\b)[^\n;|&]{0,300}?" + _URL_NAME,
+    r"(?<![\w.-])wget\b[^\n;|&]{0,300}?[ \t](?:-[A-Za-z]*O[ \t]*|--output-document(?:[ \t]+|=))" + _F,
+    r"(?<![\w.-])wget\b[^\n;|&]{0,300}?" + _URL_NAME,  # saved under the URL's last part
+    r"(?:(?<![\w.-])(?:curl|wget)\b|" + _DECODE + r")[^\n;|&]{0,300}?(?<![0-9&>])>>?[ \t]*" + _F,
+    r"\burlretrieve[ \t]*\([^,\n]{1,300},[ \t]*" + _F,
+)] + [re.compile(p, re.I | re.A) for p in (
+    r"\b(?:Invoke-WebRequest|iwr|Invoke-RestMethod|irm|Start-BitsTransfer)\b[^\n;|]{0,300}?[ \t]-(?:OutFile|Destination)(?:[ \t]+|:)" + _F,
+    r"\.DownloadFile[ \t]*\([^,\n]{1,300},[ \t]*" + _F,
+    r"\bWriteAllBytes[ \t]*\([ \t]*" + _F + r"[ \t]*,[^\n]{0,300}?FromBase64String",
+)]
+# Where a command starts: a line, or after ; & | ( ` { or then/do/else/exec/sudo.
+_CMD = r"(?:^|(?<=[;&|(`{])|\b(?:then|do|else|exec|sudo|nohup)[ \t]+)[ \t]*"
+_RUNS_FILE = [re.compile(p, re.A | re.M) for p in (
+    _CMD + _BIN + r"(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|node|perl|ruby|php|bun|deno[ \t]+run|pwsh|powershell(?:\.exe)?)"
+    r"(?:[ \t]+-(?![A-Za-z]*c\b)[A-Za-z-]+)*[ \t]+" + _F,
+    _CMD + r"((?:\.{1,2}|~)?[/\\][^ \t\r\n;|&<>()'\"`]{1,200})",  # ./f, ~/f, /tmp/f run directly
+    r"\bexec[ \t]*\([ \t]*open[ \t]*\([ \t]*" + _F,
+)] + [re.compile(p, re.I | re.A) for p in (
+    r"(?:(?<![\w&-])&|\bStart-Process\b|\bInvoke-Item\b)[ \t]+" + _F,
+    r"\b(?:iex|Invoke-Expression)\b[^\n]{0,100}?\b(?:Get-Content|gc|cat)[ \t]+(?:-(?:Path|LiteralPath|Raw)[ \t]+)*" + _F,
+)]
+
+
+def _file_key(token: str) -> str | None:
+    """The last part of a file named in a command, without quotes; ${f} is $f."""
+    name = re.split(r"[/\\]", token.strip("'\"").replace("${", "$").replace("}", ""))[-1]
+    return name if name and name not in ("-", ".", "..", "null") and not name.startswith("-") else None
+
+
+class _Late(Exception):
+    pass
+
+
+def _each(pattern: re.Pattern[str], text: str):
+    """pattern.finditer(text), one chunk at a time with the time budget checked between them (raises _Late).
+    Each search sees _AHEAD past its chunk, far more than one match spans, so the matches are the same."""
+    pos = 0
+    while pos <= len(text):
+        if pos and out_of_time():
+            raise _Late
+        m = pattern.search(text, pos, min(len(text), pos + _CHUNK + _AHEAD))
+        if m and m.start() < pos + _CHUNK:
+            yield m
+            pos = max(m.end(), m.start() + 1)
+        else:
+            pos += _CHUNK
+
+
+def _saved_then_run(text: str) -> tuple[int | None, bool]:
+    """(where the first run starts of a file that a download or a decoding saved earlier in the same text,
+    False when time ran out first)."""
+    saved: dict = {}
+    first = None
+    try:
+        for pattern in _SAVES:
+            for m in _each(pattern, text):
+                key = _file_key(m.group(1))
+                if key and (key not in saved or m.end() < saved[key]):
+                    saved[key] = m.end()
+        for pattern in _RUNS_FILE if saved else ():
+            for m in _each(pattern, text):
+                key = _file_key(m.group(1))
+                if key in saved and saved[key] <= m.start(1) and (first is None or m.start(1) < first):
+                    first = m.start(1)
+    except _Late:
+        return None, False
+    return first, True
+
+
 # The host of a URL: after any user@ part, a name with a dot or an IPv4 address.
 _DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.I | re.A)
 # The skill's own name in the frontmatter is not something it does: blanked before the checks run, but only a
@@ -732,6 +808,10 @@ def _find_signals(text: str, shown: str, signals: dict, plain: str | None = None
             m = pattern.search(source, start, stop)
             if m and m.start() < start + _CHUNK:
                 found[label] = f"{shown}:{source.count(chr(10), 0, m.start(1) if pattern.groups else m.start()) + 1}"
+    if done and RUNS_CODE not in signals and RUNS_CODE not in found:  # in two steps, in the same file
+        at, done = _saved_then_run(text)
+        if at is not None:
+            found[RUNS_CODE] = f"{shown}:{text.count(chr(10), 0, at) + 1}"
     for label, _ in SIGNALS:  # in the order of SIGNALS, as one search per signal would add them
         if label in found:
             signals[label] = found[label]

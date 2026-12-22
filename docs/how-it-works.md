@@ -17,7 +17,7 @@ When Claude calls the Skill tool, `review_skill_before_use.py` runs first (`PreT
   - network;
   - installs software;
   - pipes a download into a shell: `curl … | sh`, `wget … | bash`, `sh -c "$(curl …)"`, `source <(curl …)`, `iwr … | iex`, so the code runs without anyone reading it first. `curl … | python3 -m json.tool` does not count;
-  - runs downloaded or decoded code: `eval "$(curl …)"`, `python3 -c "$(curl …)"`, `… | base64 -d | sh`, `exec(base64.b64decode(…))` (also inside `zlib` or `marshal`), `eval(atob(…))`, PowerShell `-EncodedCommand`. `eval "$(ssh-agent -s)"` does not count, because nothing is fetched or decoded;
+  - runs downloaded or decoded code: `eval "$(curl …)"`, `python3 -c "$(curl …)"`, `… | base64 -d | sh`, `exec(base64.b64decode(…))` (also inside `zlib` or `marshal`), `eval(atob(…))`, PowerShell `-EncodedCommand`, and a file saved from a download or a decoding and run further down the same file (`curl -o f …` then `sh f`, `base64 -d > f` then `python3 f`). `eval "$(ssh-agent -s)"` does not count, because nothing is fetched or decoded;
   - reads credentials;
   - deletes or overwrites;
   - changes Claude's config;

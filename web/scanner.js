@@ -30,6 +30,33 @@
   function asLatin(text) { return text.replace(LOOKALIKE_RE, function (ch) { return LOOKALIKE.get(ch); }); }
   var SIGNALS = P.signals.map(function (s) { return { label: s.label, re: rx(s) }; });
   var DOMAIN = rx(P.domain, "g");
+  var SAVES = P.saves.map(function (p) { return rx(p, "g"); });
+  var RUNS_FILE = P.runsFile.map(function (p) { return rx(p, "g"); });
+  // _file_key(): the last part of a file named in a command, without quotes; ${f} is $f.
+  function fileKey(token) {
+    var name = token.replace(/^['"]+|['"]+$/g, "").split("${").join("$").split("}").join("").split(/[\/\\]/).pop();
+    return name && ["-", ".", "..", "null"].indexOf(name) < 0 && name.charAt(0) !== "-" ? name : null;
+  }
+  // _saved_then_run(): where the first run starts of a file a download or a decoding saved earlier.
+  function savedThenRun(text) {
+    var saved = new Map(), first = null, m;
+    SAVES.forEach(function (re) {
+      re.lastIndex = 0;
+      while ((m = re.exec(text)) !== null) {
+        var key = fileKey(m[1]), end = m.index + m[0].length;
+        if (key && (!saved.has(key) || end < saved.get(key))) saved.set(key, end);
+      }
+    });
+    if (!saved.size) return null;
+    RUNS_FILE.forEach(function (re) {
+      re.lastIndex = 0;
+      while ((m = re.exec(text)) !== null) {
+        var key = fileKey(m[1]), at = m.index + m[0].length - m[1].length;  // the group ends the match
+        if (saved.has(key) && saved.get(key) <= at && (first === null || at < first)) first = at;
+      }
+    });
+    return first;
+  }
   var FIELD_KEY = new RegExp("^(?:" + P.fieldKey.source + ")", P.fieldKey.flags);  // Python re.match
   var JS_WS = new Set(P.jsWhitespace);
   var NAME_OPEN = rx(P.nameOpen, "y");
@@ -409,6 +436,10 @@
         var m = s.re.exec(source);
         // Like Python's m.start(1) when the pattern has a group, which always ends the match.
         var at = m && m.length > 1 && m[1] != null ? m.index + m[0].length - m[1].length : m && m.index;
+        if (!m && s.label === "runs downloaded or decoded code") {  // in two steps, in the same file
+          var two = savedThenRun(latin);
+          if (two !== null) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(latin, two)]); }
+        }
         if (m) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(source, at)]); }
       });
       DOMAIN.lastIndex = 0;
