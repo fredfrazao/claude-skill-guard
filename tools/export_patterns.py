@@ -109,6 +109,8 @@ def patterns() -> dict:
         "domain": rx(review._DOMAIN),
         "saves": [rx(p) for p in review._SAVES],
         "runsFile": [rx(p) for p in review._RUNS_FILE],
+        "assigns": [rx(p) for p in review._ASSIGNS],
+        "var": rx(review._VAR),
         "fieldKey": rx(concealment._FIELD_KEY),
         "jsWhitespace": "".join(sorted(concealment._JS_WS)),
         "nameOpen": rx(review._NAME_OPEN),

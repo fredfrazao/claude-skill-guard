@@ -32,30 +32,91 @@
   var DOMAIN = rx(P.domain, "g");
   var SAVES = P.saves.map(function (p) { return rx(p, "g"); });
   var RUNS_FILE = P.runsFile.map(function (p) { return rx(p, "g"); });
+  var ASSIGNS = P.assigns.map(function (p) { return rx(p, "g"); });
+  var VAR = rx(P.var, "g");
+  function each(re, text, fn) {
+    re.lastIndex = 0;
+    var m;
+    while ((m = re.exec(text)) !== null) { fn(m); if (m[0].length === 0) re.lastIndex++; }
+  }
+  function unquote(t) { return t.replace(/^['"]+|['"]+$/g, ""); }
   // _file_key(): the last part of a file named in a command, without quotes; ${f} is $f.
   function fileKey(token) {
-    var name = token.replace(/^['"]+|['"]+$/g, "").split("${").join("$").split("}").join("").split(/[\/\\]/).pop();
-    return name && ["-", ".", "..", "null"].indexOf(name) < 0 && name.charAt(0) !== "-" ? name : null;
+    var name = unquote(token).split("${").join("$").split("}").join("").split(/[\/\\]/).pop();
+    return name && ["-", ".", "..", "null", "$"].indexOf(name) < 0 && name.charAt(0) !== "-" ? name : null;
   }
-  // _saved_then_run(): where the first run starts of a file a download or a decoding saved earlier.
-  function savedThenRun(text) {
-    var saved = new Map(), first = null, m;
+  // _keys(): the last parts a file can have, as written and with the file's variables put in.
+  function keysOf(token, assigns) {
+    var names = [token], todo = [token];
+    for (var round = 0; round < 4; round++) {
+      var next = [];
+      todo.forEach(function (t) {
+        var subs = (assigns.get(unquote(t)) || []).slice();
+        each(VAR, t, function (m) {
+          (assigns.get(m[1]) || []).forEach(function (v) {
+            subs.push(t.slice(0, m.index) + unquote(v) + t.slice(m.index + m[0].length));
+          });
+        });
+        subs.forEach(function (n) {
+          if (names.indexOf(n) < 0 && names.length < 32) { names.push(n); next.push(n); }
+        });
+      });
+      todo = next;
+    }
+    var keys = new Set();
+    names.forEach(function (n) { var k = fileKey(n); if (k) keys.add(k); });
+    return keys;
+  }
+  // _saves(): what one file saves (first save end per file), and its variables.
+  function savesOf(text) {
+    var assigns = new Map(), saved = new Map();
+    ASSIGNS.forEach(function (re) {
+      each(re, text, function (m) {
+        if (!assigns.has(m[1])) assigns.set(m[1], []);
+        if (assigns.get(m[1]).length < 8) assigns.get(m[1]).push(m[2]);
+      });
+    });
     SAVES.forEach(function (re) {
-      re.lastIndex = 0;
-      while ((m = re.exec(text)) !== null) {
-        var key = fileKey(m[1]), end = m.index + m[0].length;
-        if (key && (!saved.has(key) || end < saved.get(key))) saved.set(key, end);
-      }
+      each(re, text, function (m) {
+        var end = m.index + m[0].length;
+        keysOf(m[1], assigns).forEach(function (k) { if (!saved.has(k) || end < saved.get(k)) saved.set(k, end); });
+      });
     });
-    if (!saved.size) return null;
+    return { saved: saved, assigns: assigns };
+  }
+  // _runs(): where each run starts in one file, and its files.
+  function runsOf(text, assigns) {
+    var runs = [], cache = new Map();  // a name written many times is expanded once
     RUNS_FILE.forEach(function (re) {
-      re.lastIndex = 0;
-      while ((m = re.exec(text)) !== null) {
-        var key = fileKey(m[1]), at = m.index + m[0].length - m[1].length;  // the group ends the match
-        if (saved.has(key) && saved.get(key) <= at && (first === null || at < first)) first = at;
-      }
+      each(re, text, function (m) {
+        if (!cache.has(m[1])) cache.set(m[1], keysOf(m[1], assigns));
+        runs.push([m.index + m[0].length - m[1].length, cache.get(m[1])]);
+      });
     });
-    return first;
+    return runs;
+  }
+  function fileLike(k) { return k.indexOf(".") >= 0 && k.indexOf("$") < 0; }
+  // _first_run(): the first run of a file saved earlier in the same file, or in another file of the skill.
+  function firstRun(steps) {
+    var where = new Map();
+    steps.forEach(function (st, i) {
+      st.saved.forEach(function (_, k) {
+        if (fileLike(k)) { if (!where.has(k)) where.set(k, new Set()); where.get(k).add(i); }
+      });
+    });
+    for (var i = 0; i < steps.length; i++) {
+      var st = steps[i], first = null;
+      st.runs.forEach(function (r) {
+        var hit = Array.from(r[1]).some(function (k) {
+          if (st.saved.has(k) && st.saved.get(k) <= r[0]) return true;
+          var w = where.get(k);
+          return !!w && (w.size > 1 || !w.has(i));
+        });
+        if (hit && (first === null || r[0] < first)) first = r[0];
+      });
+      if (first !== null) return st.shown + ":" + lineAt(st.text, first);
+    }
+    return null;
   }
   var FIELD_KEY = new RegExp("^(?:" + P.fieldKey.source + ")", P.fieldKey.flags);  // Python re.match
   var JS_WS = new Set(P.jsWhitespace);
@@ -385,7 +446,7 @@
       var sa = a.path !== "SKILL.md", sb = b.path !== "SKILL.md";
       return sa !== sb ? (sa ? 1 : -1) : byCodePoint(a.path, b.path);
     });
-    var chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], seenDomains = new Set(), notes = [], onlyHashed = [];
+    var steps = [], chunks = [], scripts = [], signals = [], seen = new Set(), domains = [], seenDomains = new Set(), notes = [], onlyHashed = [];
     var count = 0, scanned = 0, scannedBytes = 0, hashed = 0, complete = true, scanFull = false;
     // The plugin counts folders as entries too.
     var folders = new Set();
@@ -436,12 +497,10 @@
         var m = s.re.exec(source);
         // Like Python's m.start(1) when the pattern has a group, which always ends the match.
         var at = m && m.length > 1 && m[1] != null ? m.index + m[0].length - m[1].length : m && m.index;
-        if (!m && s.label === "runs downloaded or decoded code") {  // in two steps, in the same file
-          var two = savedThenRun(latin);
-          if (two !== null) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(latin, two)]); }
-        }
         if (m) { seen.add(s.label); signals.push([s.label, shown + ":" + lineAt(source, at)]); }
       });
+      var two = savesOf(latin);
+      steps.push({ shown: shown, text: latin, saved: two.saved, assigns: two.assigns });
       DOMAIN.lastIndex = 0;
       var d;
       while ((d = DOMAIN.exec(text)) !== null) {
@@ -450,6 +509,11 @@
       }
     }
     if (truncated) notes.push("files after the first 10,000 entries");
+    if (!seen.has("runs downloaded or decoded code") && steps.some(function (st) { return st.saved.size > 0; })) {
+      steps.forEach(function (st) { st.runs = runsOf(st.text, st.assigns); });  // saved, then run here or elsewhere
+      var first = firstRun(steps);
+      if (first) { seen.add("runs downloaded or decoded code"); signals.push(["runs downloaded or decoded code", first]); }
+    }
     if (onlyHashed.length) {
       notes.push(onlyHashed.length + " file(s) not text, only hashed: " + onlyHashed.slice(0, 3).join(", ")
                  + (onlyHashed.length > 3 ? " (+" + (onlyHashed.length - 3) + " more)" : ""));
