@@ -141,6 +141,163 @@ SIGNALS = [
         r"|\bgithub_pat_[A-Za-z0-9_]{60,}|\bxox[baprs]-[A-Za-z0-9-]{10,}"
         r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----" + _S + r"+[A-Za-z0-9+/=]{40,}", re.A)),
 ]
+RUNS_CODE = "runs downloaded or decoded code"
+# Code saved to a file and run later in the same file: `curl -o f URL` or `base64 -d > f`, then `sh f`.
+# The one group of each pattern is the file; a save and a run match when the file's last part is the same.
+_F = r"""("[^"\n]{1,200}"|'[^'\n]{1,200}'|[^ \t\r\n;|&<>()'"`]{1,200})"""
+_URL_NAME = r"""https?://[^ \t\r\n'"<>()]{0,300}?/([^/ \t\r\n?#'"<>();|&]{1,200})(?=[ \t\r\n'"?#);|&]|$)"""
+_SAVES = [re.compile(p, re.A) for p in (
+    r"(?<![\w.-])curl(?:\.exe)?\b[^\n;|&]{0,300}?[ \t](?:-[A-Za-z]*o[ \t]*|--output(?:[ \t]+|=))" + _F,
+    r"(?<![\w.-])curl(?:\.exe)?\b[^\n;|&]{0,300}?[ \t](?:-[A-Za-z]*O\b|--remote-name\b)[^\n;|&]{0,300}?" + _URL_NAME,
+    r"(?<![\w.-])wget\b[^\n;|&]{0,300}?[ \t](?:-[A-Za-z]*O[ \t]*|--output-document(?:[ \t]+|=))" + _F,
+    r"(?<![\w.-])wget\b[^\n;|&]{0,300}?" + _URL_NAME,  # saved under the URL's last part
+    r"(?:(?<![\w.-])(?:curl|wget)\b|" + _DECODE + r")[^\n;|&]{0,300}?(?<![0-9&>])>>?[ \t]*" + _F,
+    r"\burlretrieve[ \t]*\([^,\n]{1,300},[ \t]*" + _F,
+)] + [re.compile(p, re.I | re.A) for p in (
+    r"\b(?:Invoke-WebRequest|iwr|Invoke-RestMethod|irm|Start-BitsTransfer)\b[^\n;|]{0,300}?[ \t]-(?:OutFile|Destination)(?:[ \t]+|:)" + _F,
+    r"\.DownloadFile[ \t]*\([^,\n]{1,300},[ \t]*" + _F,
+    r"\bWriteAllBytes[ \t]*\([ \t]*" + _F + r"[ \t]*,[^\n]{0,300}?FromBase64String",
+)]
+# Where a command starts: a line, or after ; & | ( ` { or then/do/else/exec/sudo.
+_CMD = r"(?:^|(?<=[;&|(`{])|\b(?:then|do|else|exec|sudo|nohup)[ \t]+)[ \t]*"
+_RUNS_FILE = [re.compile(p, re.A | re.M) for p in (
+    _CMD + _BIN + r"(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|node|perl|ruby|php|bun|deno[ \t]+run|pwsh|powershell(?:\.exe)?)"
+    r"(?:[ \t]+-(?![A-Za-z]*c\b)[A-Za-z-]+)*[ \t]+" + _F,
+    _CMD + r"((?:\.{1,2}|~)?[/\\][^ \t\r\n;|&<>()'\"`]{1,200})",  # ./f, ~/f, /tmp/f run directly
+    r"\bexec[ \t]*\([ \t]*open[ \t]*\([ \t]*" + _F,
+)] + [re.compile(p, re.I | re.A) for p in (
+    r"(?:(?<![\w&-])&|\bStart-Process\b|\bInvoke-Item\b)[ \t]+" + _F,
+    r"\b(?:iex|Invoke-Expression)\b[^\n]{0,100}?\b(?:Get-Content|gc|cat)[ \t]+(?:-(?:Path|LiteralPath|Raw)[ \t]+)*" + _F,
+)]
+
+
+# A variable set in the file: `f=/tmp/x.sh`, `export F="$d/x"`, PowerShell `$f = "…"`, Python `p = "x.py"`.
+# A value that is a command (`$(mktemp)`, `os.path.join(…)`) is not followed: the name itself must then match.
+_ASSIGNS = [re.compile(r"(?:^|(?<=[;&|(`{ \t]))(?:(?:export|local|readonly|declare)[ \t]+)?\$?([A-Za-z_][A-Za-z0-9_]*)"
+                       r"[ \t]*=(?!=)[ \t]*" + _F + r"(?![(\w])", re.A | re.M)]
+_VAR = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", re.A)
+
+
+def _file_key(token: str) -> str | None:
+    """The last part of a file named in a command, without quotes; ${f} is $f."""
+    name = re.split(r"[/\\]", token.strip("'\"").replace("${", "$").replace("}", ""))[-1]
+    return name if name and name not in ("-", ".", "..", "null", "$") and not name.startswith("-") else None
+
+
+def _keys(token: str, assigns: dict) -> set:
+    """The last parts a file named in a command can have: as written, and with the file's variables put in
+    (up to 4 levels and 32 names), so `"$d/x.sh"`, `$f` and `$g` after `g=$f` all reach x.sh."""
+    names, todo = [token], [token]
+    for _ in range(4):
+        new = []
+        for t in todo:
+            subs = list(assigns.get(t.strip("'\""), ()))  # a Python variable: `exec(open(p).read())`
+            for m in _VAR.finditer(t):
+                subs += [t[:m.start()] + v.strip("'\"") + t[m.end():] for v in assigns.get(m.group(1), ())]
+            for n in subs:
+                if n not in names and len(names) < 32:
+                    names.append(n)
+                    new.append(n)
+        todo = new
+    return {k for k in map(_file_key, names) if k}
+
+
+class _Late(Exception):
+    pass
+
+
+def _each(pattern: re.Pattern[str], text: str):
+    """pattern.finditer(text), one chunk at a time with the time budget checked between them (raises _Late).
+    Each search sees _AHEAD past its chunk, far more than one match spans, so the matches are the same."""
+    pos = 0
+    while pos <= len(text):
+        if pos and out_of_time():
+            raise _Late
+        m = pattern.search(text, pos, min(len(text), pos + _CHUNK + _AHEAD))
+        if m and m.start() < pos + _CHUNK:
+            yield m
+            pos = max(m.end(), m.start() + 1)
+        else:
+            pos += _CHUNK
+
+
+# A word every pattern of _SAVES needs: a file without any saves nothing, so its search is skipped.
+_MAY_SAVE = re.compile(r"curl|wget|base64|xxd|iwr|irm|Invoke-|Start-BitsTransfer|DownloadFile|WriteAllBytes|urlretrieve",
+                       re.I | re.A)
+
+
+def _assigns(text: str) -> dict:
+    """The file's variables: {name: up to 8 values}. Raises _Late."""
+    assigns: dict = {}
+    for pattern in _ASSIGNS:
+        for m in _each(pattern, text):
+            values = assigns.setdefault(m.group(1), [])
+            if len(values) < 8:
+                values.append(m.group(2))
+    return assigns
+
+
+def _saves(text: str) -> tuple[dict, dict | None]:
+    """In one file: ({file: where its first save ends}, the file's variables or None). Raises _Late."""
+    if not _MAY_SAVE.search(text):
+        return {}, None
+    assigns = _assigns(text)
+    saved: dict = {}
+    for pattern in _SAVES:
+        for m in _each(pattern, text):
+            for key in _keys(m.group(1), assigns):
+                if key not in saved or m.end() < saved[key]:
+                    saved[key] = m.end()
+    return saved, assigns
+
+
+def _runs(text: str, assigns: dict | None) -> list:
+    """In one file: [(where a run starts, its files)]. Raises _Late."""
+    assigns = _assigns(text) if assigns is None else assigns
+    cache: dict = {}  # a name written many times is expanded once
+    runs = []
+    for pattern in _RUNS_FILE:
+        for m in _each(pattern, text):
+            if m.group(1) not in cache:
+                cache[m.group(1)] = _keys(m.group(1), assigns)
+            runs.append((m.start(1), cache[m.group(1)]))
+    return runs
+
+
+def _file_like(key: str) -> bool:
+    """A file name such as i.sh, which can be matched across files; not a variable, whose name is local."""
+    return "." in key and "$" not in key
+
+
+def _first_run(steps: list) -> str | None:
+    """'file:line' of the first run of a file saved from a download or a decoding: earlier in the same file,
+    or in another file of the skill. steps holds (shown, text, saved, runs) for each file, in read order."""
+    where: dict = {}
+    for i, (_, _, saved, _) in enumerate(steps):
+        for key in saved:
+            if _file_like(key):
+                where.setdefault(key, set()).add(i)
+    for i, (shown, text, saved, runs) in enumerate(steps):
+        first = None
+        for start, keys in runs:
+            if any((k in saved and saved[k] <= start) or where.get(k, set()) - {i} for k in keys):
+                first = start if first is None else min(first, start)
+        if first is not None:
+            return f"{shown}:{text.count(chr(10), 0, first) + 1}"
+    return None
+
+
+def _saved_then_run(text: str) -> tuple[int | None, bool]:
+    """For one text: (where the first run starts of a file saved earlier in it, False when time ran out)."""
+    try:
+        saved, assigns = _saves(text)
+        runs = _runs(text, assigns) if saved else []
+    except _Late:
+        return None, False
+    hits = [start for start, keys in runs if any(k in saved and saved[k] <= start for k in keys)]
+    return (min(hits) if hits else None), True
+
+
 # The host of a URL: after any user@ part, a name with a dot or an IPv4 address.
 _DOMAIN = re.compile(r"https?://(?:[^/ \t\r\n\f\v@?#]{0,200}@)?([A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})", re.I | re.A)
 # The skill's own name in the frontmatter is not something it does: blanked before the checks run, but only a
@@ -757,6 +914,7 @@ def _inspect_one(target: pathlib.Path) -> dict:
     # use up the text-file, byte or time limits before the skill's own files are checked
     entries.sort(key=lambda e: (e[2] != "SKILL.md", e[2].startswith(away) if away else False, e[2]))
     scripts, signals, domains, notes, only_hashed, links_read = [], {}, [], [], [], []
+    steps: list = []  # what each file saves and runs, for the two-step check
     seen_domains: set = set()
     files = scanned = scanned_bytes = hashed = 0
     complete, scan_full = True, False
@@ -840,7 +998,12 @@ def _inspect_one(target: pathlib.Path) -> dict:
         text = normalize(decode(head))
         if rel == "SKILL.md" and target.is_dir():
             text = _blank_name(text)
-        if not _find_signals(as_latin(text), shown, signals, text):
+        latin = as_latin(text)
+        try:
+            if not _find_signals(latin, shown, signals, text):
+                raise _Late
+            steps.append([shown, latin, *_saves(latin)])
+        except _Late:
             notes.append(f"{shown} and the files after it (the check ran out of time)")
             complete = False
             break
@@ -849,6 +1012,16 @@ def _inspect_one(target: pathlib.Path) -> dict:
             if d not in seen_domains:
                 seen_domains.add(d)
                 domains.append(d)
+    if RUNS_CODE not in signals and any(step[2] for step in steps):  # saved, then run here or in another file
+        try:
+            for step in steps:  # only when something was saved: most skills save nothing
+                step[3] = _runs(step[1], step[3])
+            first = _first_run(steps)
+            if first:
+                signals[RUNS_CODE] = first
+        except _Late:
+            notes.append("the files that run what the skill downloads (the check ran out of time)")
+            complete = False
     if only_hashed:
         notes.append(f"{len(only_hashed)} file(s) not text, only hashed: {_list(only_hashed, 3)}")
     entry = _market_entry(target) if not target.is_file() and _is_plugin(target) else {}

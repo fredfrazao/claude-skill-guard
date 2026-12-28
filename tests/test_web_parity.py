@@ -64,6 +64,10 @@ def test_fixtures_cover_the_hard_cases() -> None:
     assert dict(results["nfkc"]["signals"])["hides content"] == "lookalike.md:2"  # not line 1, all in one alphabet
     assert dict(results["nfkc"]["signals"])["pipes a download into a shell"] == "SKILL.md:8"
     assert results["nfkc"]["domains"] == ["example.com"]
+    runs = dict(results["saved-then-run"]["signals"])["runs downloaded or decoded code"]
+    assert runs == "decode.md:4"  # the first file read that has it, at the line that runs it
+    elsewhere = dict(results["saved-elsewhere"]["signals"])  # saved by scripts/fetch.sh, run from SKILL.md
+    assert elsewhere["runs downloaded or decoded code"] == "SKILL.md:10"  # not runner.sh: its "$f" is local
     assert "runs its own hooks" not in dict(results["clean"]["signals"])
     assert dict(results["pipe-to-shell"]["signals"])["pipes a download into a shell"] == "scripts/setup.sh:3"
     assert "pipes a download into a shell" not in dict(results["clean"]["signals"])

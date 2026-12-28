@@ -94,8 +94,9 @@ Wherever the checks stop early, that version is asked about each time, because n
 The summary is a text match, not a review:
 
 - "network" means a URL or `curl` appears in a file, not that the skill will call it.
-- "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count). A script that saves a file and runs it later shows up as network and scripts.
-- "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line (for a pipe, before any `;`). Two steps, such as `base64 -d > f` and then `sh f`, are not caught.
+- "pipes a download into a shell" needs the download and the shell in one command (`\` line breaks count). A download saved to a file and run later in the same file shows up as runs downloaded or decoded code.
+- "runs downloaded or decoded code" needs the fetch or the decoding in the same expression as `eval`, `exec` or the shell, within 300 characters on one line (for a pipe, before any `;`). Two steps, such as `base64 -d > f` and then `sh f`, are caught too: see below.
+- For those two steps, the file's last part is compared, after putting in the variables the same file sets (`d=/tmp`, `f="$d/x.sh"`, `g=$f`). Between two files of the skill, only a file name with a dot (`x.sh`) counts, since a variable such as `$f` belongs to its own script. A name a program computes (`$(mktemp)`, `os.path.join(…)`) is followed only through the variable that holds it, in the same file.
 
 ## Other cases
 
