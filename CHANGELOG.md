@@ -2,7 +2,7 @@
 
 What changed in each release of claude-skill-guard. Each release on GitHub also lists the SHA-256 of the scripts.
 
-## 1.15.0 (2026-12-22)
+## 1.15.0 (2026-12-28)
 
 Skill Guard now finds code that is downloaded or decoded to a file and run later.
 

@@ -6,7 +6,7 @@ The themes below are in no particular order, and none of them has a date.
 
 This is a direction, not a commitment. If something here matters to you, or is missing, [open an issue](https://github.com/fredfrazao/claude-skill-guard/issues).
 
-**Last reviewed:** 2026-12-22
+**Last reviewed:** 2026-12-28
 
 ## What stays the same
 
